@@ -57,31 +57,31 @@ jobs:
 
       - name: Install mitmproxy inside container
         run: |
-          docker exec android-container bash -c "apt-get update -qq && apt-get install -y -qq python3-pip >/dev/null"
-          docker exec android-container bash -c "pip3 install --quiet mitmproxy"
-          docker exec -d android-container bash -c "mitmdump --listen-port 8080 > /tmp/mitm.log 2>&1"
+          docker exec -u root android-container bash -c "apt-get update -qq && apt-get install -y -qq python3-pip >/dev/null"
+          docker exec -u root android-container bash -c "pip3 install --quiet mitmproxy"
+          docker exec -u root -d android-container bash -c "mitmdump --listen-port 8080 > /tmp/mitm.log 2>&1"
           sleep 10
 
       - name: Install CA certificate as system cert
         run: |
           for i in $(seq 1 15); do
-            docker exec android-container test -f /root/.mitmproxy/mitmproxy-ca-cert.pem && break
+            docker exec -u root android-container test -f /root/.mitmproxy/mitmproxy-ca-cert.pem && break
             sleep 2
           done
-          docker exec android-container cat /root/.mitmproxy/mitmproxy-ca-cert.pem > /tmp/mitm-ca.pem
+          docker exec -u root android-container cat /root/.mitmproxy/mitmproxy-ca-cert.pem > /tmp/mitm-ca.pem
           HASH=$(openssl x509 -inform PEM -subject_hash_old -in /tmp/mitm-ca.pem | head -1)
           cp /tmp/mitm-ca.pem /tmp/${HASH}.0
-          docker exec android-container adb root
+          docker exec -u root android-container adb root
           sleep 3
-          docker exec android-container adb remount
+          docker exec -u root android-container adb remount
           docker cp /tmp/${HASH}.0 android-container:/tmp/${HASH}.0
-          docker exec android-container adb push /tmp/${HASH}.0 /system/etc/security/cacerts/${HASH}.0
-          docker exec android-container adb shell chmod 644 /system/etc/security/cacerts/${HASH}.0
-          docker exec android-container adb reboot
+          docker exec -u root android-container adb push /tmp/${HASH}.0 /system/etc/security/cacerts/${HASH}.0
+          docker exec -u root android-container adb shell chmod 644 /system/etc/security/cacerts/${HASH}.0
+          docker exec -u root android-container adb reboot
           sleep 5
-          docker exec android-container adb wait-for-device
+          docker exec -u root android-container adb wait-for-device
           for i in $(seq 1 60); do
-            STATUS=$(docker exec android-container adb shell getprop sys.boot_completed 2>/dev/null || true)
+            STATUS=$(docker exec -u root android-container adb shell getprop sys.boot_completed 2>/dev/null || true)
             if [ "$STATUS" = "1" ]; then
               break
             fi
@@ -91,10 +91,10 @@ jobs:
 
       - name: Set proxy and install app
         run: |
-          docker exec android-container adb shell settings put global http_proxy 10.0.2.2:8080
+          docker exec -u root android-container adb shell settings put global http_proxy 10.0.2.2:8080
           docker cp /tmp/app/split android-container:/tmp/split
-          docker exec android-container bash -c "adb install-multiple /tmp/split/*.apk"
-          docker exec android-container adb shell monkey -p com.thmanyah.shasha -c android.intent.category.LAUNCHER 1
+          docker exec -u root android-container bash -c "adb install-multiple /tmp/split/*.apk"
+          docker exec -u root android-container adb shell monkey -p com.thmanyah.shasha -c android.intent.category.LAUNCHER 1
 
       - name: Start screen tunnel
         run: |
@@ -127,7 +127,7 @@ jobs:
           def get_log():
               try:
                   out = subprocess.run(
-                      ["docker", "exec", "android-container", "tail", "-n", "400", "/tmp/mitm.log"],
+                      ["docker", "exec", "-u", "root", "android-container", "tail", "-n", "400", "/tmp/mitm.log"],
                       capture_output=True, text=True, timeout=10,
                   )
                   return out.stdout.replace("<", "&lt;").replace(">", "&gt;")
