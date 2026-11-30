@@ -58,7 +58,7 @@ jobs:
       - name: Install mitmproxy inside container
         run: |
           docker exec -u 0 android-container bash -c "apt-get update -qq && apt-get install -y -qq python3-pip >/dev/null"
-          docker exec -u 0 android-container bash -c "pip3 install --quiet mitmproxy"
+          docker exec -u 0 android-container bash -c "pip3 install --quiet --break-system-packages mitmproxy"
           docker exec -u 0 -d android-container bash -c "mitmdump --listen-port 8080 > /tmp/mitm.log 2>&1"
           sleep 10
 
