@@ -110,35 +110,82 @@ jobs:
           cat << 'PYEOF' > /tmp/server.py
           import subprocess, http.server, socketserver
 
+          NOISE = [
+              "googleapis.com", "google.com", "gstatic.com", "doubleclick.net",
+              "crashlytics.com", "googleadservices.com", "google-analytics.com",
+              "app-measurement.com", "firebase", "sentry.io", "samsungapps",
+              "gvt1.com", "gvt2.com", "googlesyndication", "gmscompliance",
+              "connectivitycheck", "clients3.google", "play.googleapis",
+          ]
+
           PAGE = """<html><head>
           <style>
-          body{margin:0;background:#111;color:#0f0;font-family:monospace;}
-          iframe{width:100%;height:55vh;border:none;display:block;}
-          pre{white-space:pre-wrap;word-break:break-all;padding:10px;font-size:13px;margin:0;}
+          body{margin:0;background:#0b0b0b;color:#ddd;font-family:monospace;}
+          iframe{width:100%;height:42vh;border:none;display:block;}
+          h4{color:#8ec6ff;margin:10px 10px 4px;font-size:14px;}
+          .box{max-height:26vh;overflow:auto;background:#000;margin:0 10px 10px;border:1px solid #333;border-radius:6px;}
+          pre{white-space:pre;padding:8px;font-size:11.5px;margin:0;}
+          #log{color:#7CFC00;}
+          #logcat{color:#ffae42;}
+          .hint{color:#777;font-size:12px;margin:0 10px 6px;}
           </style>
           <script>
-          async function refreshLog(){
+          async function refreshAll(){
             try {
-              const r = await fetch('/log');
-              const t = await r.text();
-              document.getElementById('log').textContent = t;
+              const r1 = await fetch('/log');
+              document.getElementById('log').textContent = await r1.text();
             } catch(e) {}
-            setTimeout(refreshLog, 3000);
+            try {
+              const r2 = await fetch('/logcat');
+              document.getElementById('logcat').textContent = await r2.text();
+            } catch(e) {}
+            setTimeout(refreshAll, 3000);
           }
-          window.onload = refreshLog;
+          window.onload = refreshAll;
           </script>
           </head><body>
           <iframe src="/screen/"></iframe>
-          <pre id="log">loading...</pre>
+          <h4>App requests (Google/Firebase noise hidden)</h4>
+          <div class="hint">stream / video / API calls only — open the app and play something</div>
+          <div class="box"><pre id="log">loading...</pre></div>
+          <h4>App crash log (only if the app force-closes)</h4>
+          <div class="box"><pre id="logcat">loading...</pre></div>
           </body></html>"""
 
           def get_log():
               try:
                   out = subprocess.run(
-                      ["docker", "exec", "-u", "0", "android-container", "tail", "-n", "400", "/tmp/mitm.log"],
+                      ["docker", "exec", "-u", "0", "android-container", "tail", "-n", "1000", "/tmp/mitm.log"],
                       capture_output=True, text=True, timeout=10,
                   )
-                  return out.stdout
+                  raw = out.stdout
+              except Exception as e:
+                  return str(e)
+              kept = []
+              for ln in raw.splitlines():
+                  s = ln.strip()
+                  if not s:
+                      continue
+                  low = s.lower()
+                  if "client connect" in low or "client disconnect" in low:
+                      continue
+                  if "server connect" in low or "server disconnect" in low:
+                      continue
+                  if any(n in low for n in NOISE):
+                      continue
+                  kept.append(ln)
+              if not kept:
+                  return "(nothing interesting yet — open the app and start a stream)"
+              return "\n".join(kept[-150:])
+
+          def get_logcat():
+              try:
+                  out = subprocess.run(
+                      ["docker", "exec", "-u", "0", "android-container", "adb", "logcat", "-d", "-t", "150",
+                       "*:E", "AndroidRuntime:E"],
+                      capture_output=True, text=True, timeout=10,
+                  )
+                  return out.stdout.strip() or "(no crashes so far)"
               except Exception as e:
                   return str(e)
 
@@ -149,6 +196,11 @@ jobs:
                       self.send_header("Content-type", "text/plain; charset=utf-8")
                       self.end_headers()
                       self.wfile.write(get_log().encode())
+                  elif self.path == "/logcat":
+                      self.send_response(200)
+                      self.send_header("Content-type", "text/plain; charset=utf-8")
+                      self.end_headers()
+                      self.wfile.write(get_logcat().encode())
                   else:
                       self.send_response(200)
                       self.send_header("Content-type", "text/html; charset=utf-8")
