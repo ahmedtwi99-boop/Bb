@@ -40,10 +40,9 @@ jobs:
           docker run --privileged -d \
             -p 6080:6080 \
             --device /dev/kvm \
-            -e EMULATOR_DEVICE="Samsung Galaxy S10" \
             -e WEB_VNC=true \
             --name android-container \
-            budtmo/docker-android:emulator_11.0
+            budtmo/docker-android:emulator_12.0
 
       - name: Wait for emulator to boot
         run: |
@@ -57,11 +56,43 @@ jobs:
           done
           sleep 10
 
-      - name: Install mitmproxy inside container
+      - name: Install mitmproxy with structured logging
         run: |
           docker exec -u 0 android-container bash -c "apt-get update -qq && apt-get install -y -qq python3-pip >/dev/null"
           docker exec -u 0 android-container bash -c "pip3 install --quiet --break-system-packages mitmproxy"
-          docker exec -u 0 -e HOME=/root -d android-container bash -c "mkdir -p /root/.mitmproxy && mitmdump --listen-port 8080 > /tmp/mitm.log 2>&1"
+          cat << 'ADDONEOF' > /tmp/mitm_addon.py
+          import json
+
+          def response(flow):
+              try:
+                  entry = {
+                      "method": flow.request.method,
+                      "url": flow.request.pretty_url,
+                      "host": flow.request.pretty_host,
+                      "status": flow.response.status_code,
+                      "size": len(flow.response.raw_content or b""),
+                  }
+                  with open("/tmp/mitm_requests.jsonl", "a") as f:
+                      f.write(json.dumps(entry) + "\n")
+              except Exception:
+                  pass
+
+          def error(flow):
+              try:
+                  entry = {
+                      "method": flow.request.method if flow.request else "?",
+                      "url": flow.request.pretty_url if flow.request else "?",
+                      "host": flow.request.pretty_host if flow.request else "?",
+                      "status": 0,
+                      "size": 0,
+                  }
+                  with open("/tmp/mitm_requests.jsonl", "a") as f:
+                      f.write(json.dumps(entry) + "\n")
+              except Exception:
+                  pass
+          ADDONEOF
+          docker cp /tmp/mitm_addon.py android-container:/tmp/mitm_addon.py
+          docker exec -u 0 -e HOME=/root -d android-container bash -c "mkdir -p /root/.mitmproxy && touch /tmp/mitm_requests.jsonl && mitmdump --listen-port 8080 -s /tmp/mitm_addon.py > /tmp/mitm.log 2>&1"
           sleep 10
 
       - name: Install CA certificate as system cert
@@ -105,10 +136,153 @@ jobs:
           docker exec -u 0 android-container bash -c "adb install-multiple /tmp/split/*.apk"
           docker exec -u 0 android-container adb shell monkey -p com.thmanyah.shasha -c android.intent.category.LAUNCHER 1
 
-      - name: Build combined page server
+      - name: Build index.html and page server
         run: |
+          cat << 'HTMLEOF' > /tmp/index.html
+          <!DOCTYPE html>
+          <html lang="ar" dir="rtl">
+          <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+          <title>فاحص التطبيق</title>
+          <style>
+            :root{
+              --bg:#0b0e12; --panel:#13171d; --border:#232a33;
+              --txt:#e6e6e6; --muted:#8a94a3; --accent:#5ab0ff;
+              --ok:#55d16b; --warn:#f3b94f; --err:#ff6161;
+            }
+            *{box-sizing:border-box;}
+            html,body{margin:0;background:var(--bg);color:var(--txt);
+              font-family:-apple-system,system-ui,"Segoe UI",Tahoma,sans-serif;height:100%;}
+            header{display:flex;align-items:center;gap:8px;padding:10px 14px;
+              background:var(--panel);border-bottom:1px solid var(--border);}
+            header .dot{width:9px;height:9px;border-radius:50%;background:var(--ok);
+              box-shadow:0 0 6px var(--ok);}
+            header h1{font-size:15px;margin:0;flex:1;}
+            header button{background:var(--border);color:var(--txt);border:none;
+              border-radius:6px;padding:6px 10px;font-size:12px;}
+
+            .screen-wrap{position:relative;background:#000;}
+            iframe{width:100%;height:46vh;border:none;display:block;transition:height .2s;}
+            .screen-wrap.full iframe{height:88vh;}
+
+            .tabs{display:flex;border-bottom:1px solid var(--border);background:var(--panel);}
+            .tabs button{flex:1;padding:10px;background:none;border:none;color:var(--muted);
+              font-size:13px;border-bottom:2px solid transparent;}
+            .tabs button.active{color:var(--accent);border-color:var(--accent);}
+
+            .panel{padding:8px 10px;overflow:auto;height:calc(54vh - 90px);}
+            .screen-wrap.full ~ .tabs ~ .panel{height:calc(12vh - 10px);}
+
+            table{width:100%;border-collapse:collapse;font-size:12px;}
+            th{text-align:right;color:var(--muted);font-weight:normal;padding:4px 6px;
+              position:sticky;top:0;background:var(--panel);}
+            td{padding:5px 6px;border-top:1px solid var(--border);vertical-align:top;}
+            tr:active{background:#1c232c;}
+            .method{font-weight:bold;color:var(--accent);}
+            .status-ok{color:var(--ok);}
+            .status-warn{color:var(--warn);}
+            .status-err{color:var(--err);}
+            .url-cell{max-width:46vw;overflow:hidden;text-overflow:ellipsis;
+              white-space:nowrap;direction:ltr;text-align:left;color:#cfd6e0;}
+            .url-cell.open{white-space:normal;word-break:break-all;}
+            .host{color:#9fd3ff;}
+
+            pre{white-space:pre-wrap;word-break:break-all;font-size:11.5px;
+              margin:0;color:var(--warn);}
+            .fatal{color:var(--err);font-weight:bold;}
+            .empty{color:var(--muted);font-size:13px;padding:20px 8px;text-align:center;}
+          </style>
+          </head>
+          <body>
+            <header>
+              <span class="dot"></span>
+              <h1>فاحص التطبيق</h1>
+              <button onclick="toggleFull()">تكبير الشاشة</button>
+            </header>
+
+            <div class="screen-wrap" id="screenWrap">
+              <iframe src="/screen/"></iframe>
+            </div>
+
+            <div class="tabs">
+              <button class="active" id="tabReqBtn" onclick="showTab('req')">الطلبات</button>
+              <button id="tabCrashBtn" onclick="showTab('crash')">الأعطال</button>
+            </div>
+
+            <div class="panel" id="reqPanel">
+              <table id="reqTable">
+                <thead><tr><th>method</th><th>host</th><th>path</th><th>status</th><th>size</th></tr></thead>
+                <tbody id="reqBody"></tbody>
+              </table>
+              <div class="empty" id="reqEmpty" style="display:none">
+                ما فيه طلبات لسا — افتح التطبيق وشغّل بث أو فيديو
+              </div>
+            </div>
+
+            <div class="panel" id="crashPanel" style="display:none">
+              <pre id="crashText">جاري التحميل...</pre>
+            </div>
+
+          <script>
+            function toggleFull(){
+              document.getElementById('screenWrap').classList.toggle('full');
+            }
+            function showTab(name){
+              document.getElementById('reqPanel').style.display = name==='req' ? 'block':'none';
+              document.getElementById('crashPanel').style.display = name==='crash' ? 'block':'none';
+              document.getElementById('tabReqBtn').classList.toggle('active', name==='req');
+              document.getElementById('tabCrashBtn').classList.toggle('active', name==='crash');
+            }
+            function statusClass(s){
+              if(s>=200 && s<300) return 'status-ok';
+              if(s>=400) return 'status-err';
+              if(s===0) return 'status-err';
+              return 'status-warn';
+            }
+            function esc(s){
+              return (s+'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+            }
+            function toggleUrl(el){ el.classList.toggle('open'); }
+
+            async function refresh(){
+              try{
+                const r = await fetch('/data');
+                const d = await r.json();
+                const body = document.getElementById('reqBody');
+                const empty = document.getElementById('reqEmpty');
+                if(!d.requests || d.requests.length===0){
+                  body.innerHTML = '';
+                  empty.style.display = 'block';
+                } else {
+                  empty.style.display = 'none';
+                  body.innerHTML = d.requests.map(function(it){
+                    var path = it.url.replace(/^https?:\/\/[^\/]+/, '') || '/';
+                    return '<tr>'
+                      + '<td class="method">'+esc(it.method)+'</td>'
+                      + '<td class="host">'+esc(it.host)+'</td>'
+                      + '<td class="url-cell" onclick="toggleUrl(this)">'+esc(path)+'</td>'
+                      + '<td class="'+statusClass(it.status)+'">'+(it.status||'-')+'</td>'
+                      + '<td>'+esc(it.sizeHuman)+'</td>'
+                      + '</tr>';
+                  }).join('');
+                }
+                var crashEl = document.getElementById('crashText');
+                var crashRaw = esc(d.crash || '(ما فيه أعطال لين الحين)');
+                crashRaw = crashRaw.replace(/(FATAL[^\n]*|SIGILL[^\n]*|SIGSEGV[^\n]*|Fatal signal[^\n]*)/g,
+                  '<span class="fatal">$1</span>');
+                crashEl.innerHTML = crashRaw;
+              }catch(e){}
+              setTimeout(refresh, 3000);
+            }
+            window.onload = refresh;
+          </script>
+          </body>
+          </html>
+          HTMLEOF
+
           cat << 'PYEOF' > /tmp/server.py
-          import subprocess, http.server, socketserver
+          import subprocess, http.server, socketserver, json, re
 
           NOISE = [
               "googleapis.com", "google.com", "gstatic.com", "doubleclick.net",
@@ -118,94 +292,73 @@ jobs:
               "connectivitycheck", "clients3.google", "play.googleapis",
           ]
 
-          PAGE = """<html><head>
-          <style>
-          body{margin:0;background:#0b0b0b;color:#ddd;font-family:monospace;}
-          iframe{width:100%;height:42vh;border:none;display:block;}
-          h4{color:#8ec6ff;margin:10px 10px 4px;font-size:14px;}
-          .box{max-height:26vh;overflow:auto;background:#000;margin:0 10px 10px;border:1px solid #333;border-radius:6px;}
-          pre{white-space:pre;padding:8px;font-size:11.5px;margin:0;}
-          #log{color:#7CFC00;}
-          #logcat{color:#ffae42;}
-          .hint{color:#777;font-size:12px;margin:0 10px 6px;}
-          </style>
-          <script>
-          async function refreshAll(){
-            try {
-              const r1 = await fetch('/log');
-              document.getElementById('log').textContent = await r1.text();
-            } catch(e) {}
-            try {
-              const r2 = await fetch('/logcat');
-              document.getElementById('logcat').textContent = await r2.text();
-            } catch(e) {}
-            setTimeout(refreshAll, 3000);
-          }
-          window.onload = refreshAll;
-          </script>
-          </head><body>
-          <iframe src="/screen/"></iframe>
-          <h4>App requests (Google/Firebase noise hidden)</h4>
-          <div class="hint">stream / video / API calls only — open the app and play something</div>
-          <div class="box"><pre id="log">loading...</pre></div>
-          <h4>App crash log (only if the app force-closes)</h4>
-          <div class="box"><pre id="logcat">loading...</pre></div>
-          </body></html>"""
+          def human_size(n):
+              try:
+                  n = int(n)
+              except Exception:
+                  return str(n)
+              for unit in ["b", "kb", "mb", "gb"]:
+                  if n < 1024:
+                      return f"{n:.0f}{unit}" if unit == "b" else f"{n:.1f}{unit}"
+                  n /= 1024
+              return f"{n:.1f}tb"
 
-          def get_log():
+          def get_requests():
               try:
                   out = subprocess.run(
-                      ["docker", "exec", "-u", "0", "android-container", "tail", "-n", "1000", "/tmp/mitm.log"],
+                      ["docker", "exec", "-u", "0", "android-container",
+                       "tail", "-n", "500", "/tmp/mitm_requests.jsonl"],
                       capture_output=True, text=True, timeout=10,
                   )
                   raw = out.stdout
-              except Exception as e:
-                  return str(e)
-              kept = []
+              except Exception:
+                  return []
+              rows = []
               for ln in raw.splitlines():
-                  s = ln.strip()
-                  if not s:
+                  ln = ln.strip()
+                  if not ln:
                       continue
-                  low = s.lower()
-                  if "client connect" in low or "client disconnect" in low:
+                  try:
+                      d = json.loads(ln)
+                  except Exception:
                       continue
-                  if "server connect" in low or "server disconnect" in low:
+                  host = (d.get("host") or "").lower()
+                  if any(n in host for n in NOISE):
                       continue
-                  if any(n in low for n in NOISE):
-                      continue
-                  kept.append(ln)
-              if not kept:
-                  return "(nothing interesting yet — open the app and start a stream)"
-              return "\n".join(kept[-150:])
+                  d["sizeHuman"] = human_size(d.get("size", 0))
+                  rows.append(d)
+              return rows[-200:]
 
-          def get_logcat():
+          def get_crash():
               try:
                   out = subprocess.run(
-                      ["docker", "exec", "-u", "0", "android-container", "adb", "logcat", "-d", "-t", "150",
+                      ["docker", "exec", "-u", "0", "android-container", "adb", "logcat", "-d", "-t", "200",
                        "*:E", "AndroidRuntime:E"],
                       capture_output=True, text=True, timeout=10,
                   )
-                  return out.stdout.strip() or "(no crashes so far)"
+                  return out.stdout.strip()
               except Exception as e:
                   return str(e)
 
+          with open("/tmp/index.html", "rb") as f:
+              INDEX_HTML = f.read()
+
           class Handler(http.server.BaseHTTPRequestHandler):
               def do_GET(self):
-                  if self.path == "/log":
+                  if self.path == "/data":
+                      payload = json.dumps({
+                          "requests": get_requests(),
+                          "crash": get_crash(),
+                      })
                       self.send_response(200)
-                      self.send_header("Content-type", "text/plain; charset=utf-8")
+                      self.send_header("Content-type", "application/json; charset=utf-8")
                       self.end_headers()
-                      self.wfile.write(get_log().encode())
-                  elif self.path == "/logcat":
-                      self.send_response(200)
-                      self.send_header("Content-type", "text/plain; charset=utf-8")
-                      self.end_headers()
-                      self.wfile.write(get_logcat().encode())
+                      self.wfile.write(payload.encode())
                   else:
                       self.send_response(200)
                       self.send_header("Content-type", "text/html; charset=utf-8")
                       self.end_headers()
-                      self.wfile.write(PAGE.encode())
+                      self.wfile.write(INDEX_HTML)
 
               def log_message(self, *args):
                   pass
