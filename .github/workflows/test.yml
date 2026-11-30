@@ -18,11 +18,13 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Install cloudflared
+      - name: Install cloudflared and nginx
         run: |
           curl -L -o cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
           chmod +x cloudflared
           sudo mv cloudflared /usr/local/bin/
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq nginx
 
       - name: Download app
         run: |
@@ -103,77 +105,37 @@ jobs:
           docker exec -u 0 android-container bash -c "adb install-multiple /tmp/split/*.apk"
           docker exec -u 0 android-container adb shell monkey -p com.thmanyah.shasha -c android.intent.category.LAUNCHER 1
 
-      - name: Start screen tunnel
-        run: |
-          nohup cloudflared tunnel --url http://localhost:6080 > /tmp/tunnel_screen.log 2>&1 &
-          FOUND=0
-          for i in $(seq 1 60); do
-            URL=$(grep -oE 'https://[a-zA-Z0-9.-]+\.trycloudflare\.com' /tmp/tunnel_screen.log | head -1)
-            if [ -n "$URL" ]; then
-              echo "$URL" > /tmp/screen_url.txt
-              echo "SCREEN URL: $URL"
-              FOUND=1
-              break
-            fi
-            sleep 3
-          done
-          if [ "$FOUND" = "0" ]; then
-            echo "===== tunnel_screen.log (no URL found, retrying with a fresh process) ====="
-            cat /tmp/tunnel_screen.log
-            pkill cloudflared || true
-            sleep 5
-            nohup cloudflared tunnel --url http://localhost:6080 > /tmp/tunnel_screen2.log 2>&1 &
-            for i in $(seq 1 60); do
-              URL=$(grep -oE 'https://[a-zA-Z0-9.-]+\.trycloudflare\.com' /tmp/tunnel_screen2.log | head -1)
-              if [ -n "$URL" ]; then
-                echo "$URL" > /tmp/screen_url.txt
-                echo "SCREEN URL (retry): $URL"
-                FOUND=1
-                break
-              fi
-              sleep 3
-            done
-          fi
-          if [ "$FOUND" = "0" ]; then
-            echo "===== tunnel_screen2.log ====="
-            cat /tmp/tunnel_screen2.log || true
-            echo "FAILED_NO_URL" > /tmp/screen_url.txt
-          fi
-
       - name: Build combined page server
         run: |
           cat << 'PYEOF' > /tmp/server.py
           import subprocess, http.server, socketserver
 
-          with open("/tmp/screen_url.txt") as f:
-              SCREEN_URL = f.read().strip()
-
           PAGE = """<html><head>
           <style>
-          body{{margin:0;background:#111;color:#0f0;font-family:monospace;}}
-          iframe{{width:100%;height:55vh;border:none;display:block;}}
-          pre{{white-space:pre-wrap;word-break:break-all;padding:10px;font-size:13px;margin:0;}}
+          body{margin:0;background:#111;color:#0f0;font-family:monospace;}
+          iframe{width:100%;height:55vh;border:none;display:block;}
+          pre{white-space:pre-wrap;word-break:break-all;padding:10px;font-size:13px;margin:0;}
           </style>
           <script>
-          async function refreshLog(){{
-            try {{
+          async function refreshLog(){
+            try {
               const r = await fetch('/log');
               const t = await r.text();
               document.getElementById('log').textContent = t;
-            }} catch(e) {{}}
+            } catch(e) {}
             setTimeout(refreshLog, 3000);
-          }}
+          }
           window.onload = refreshLog;
           </script>
           </head><body>
-          <iframe src="{screen_url}"></iframe>
+          <iframe src="/screen/"></iframe>
           <pre id="log">loading...</pre>
           </body></html>"""
 
           def get_log():
               try:
                   out = subprocess.run(
-                      ["docker", "exec", "-u", "root", "android-container", "tail", "-n", "400", "/tmp/mitm.log"],
+                      ["docker", "exec", "-u", "0", "android-container", "tail", "-n", "400", "/tmp/mitm.log"],
                       capture_output=True, text=True, timeout=10,
                   )
                   return out.stdout
@@ -191,7 +153,7 @@ jobs:
                       self.send_response(200)
                       self.send_header("Content-type", "text/html; charset=utf-8")
                       self.end_headers()
-                      self.wfile.write(PAGE.format(screen_url=SCREEN_URL).encode())
+                      self.wfile.write(PAGE.encode())
 
               def log_message(self, *args):
                   pass
@@ -202,22 +164,56 @@ jobs:
           nohup python3 /tmp/server.py > /tmp/server.log 2>&1 &
           sleep 3
 
-      - name: Start combined page tunnel
+      - name: Configure nginx reverse proxy
         run: |
-          nohup cloudflared tunnel --url http://localhost:9000 > /tmp/tunnel_page.log 2>&1 &
+          sudo tee /etc/nginx/sites-available/proxy.conf > /dev/null << 'EOF'
+          server {
+            listen 7000;
+
+            location /screen/ {
+              proxy_pass http://127.0.0.1:6080/;
+              proxy_http_version 1.1;
+              proxy_set_header Upgrade $http_upgrade;
+              proxy_set_header Connection "upgrade";
+              proxy_set_header Host $host;
+              proxy_read_timeout 3600;
+            }
+
+            location / {
+              proxy_pass http://127.0.0.1:9000;
+              proxy_http_version 1.1;
+            }
+          }
+          EOF
+          sudo rm -f /etc/nginx/sites-enabled/default
+          sudo ln -sf /etc/nginx/sites-available/proxy.conf /etc/nginx/sites-enabled/proxy.conf
+          sudo nginx -t
+          sudo systemctl restart nginx
+
+      - name: Start tunnel
+        run: |
           FOUND=0
-          for i in $(seq 1 60); do
-            URL=$(grep -oE 'https://[a-zA-Z0-9.-]+\.trycloudflare\.com' /tmp/tunnel_page.log | head -1)
-            if [ -n "$URL" ]; then
-              echo "PAGE URL: $URL"
-              FOUND=1
-              break
-            fi
-            sleep 3
+          for attempt in $(seq 1 6); do
+            pkill cloudflared || true
+            sleep 2
+            LOGFILE="/tmp/tunnel_${attempt}.log"
+            nohup cloudflared tunnel --url http://localhost:7000 > "$LOGFILE" 2>&1 &
+            for i in $(seq 1 20); do
+              URL=$(grep -oE 'https://[a-zA-Z0-9.-]+\.trycloudflare\.com' "$LOGFILE" | head -1)
+              if [ -n "$URL" ]; then
+                echo "PAGE URL (attempt $attempt): $URL"
+                FOUND=1
+                break
+              fi
+              sleep 3
+            done
+            if [ "$FOUND" = "1" ]; then break; fi
+            echo "===== attempt $attempt failed, log: ====="
+            cat "$LOGFILE"
+            echo "waiting before retry..."
+            sleep 25
           done
           if [ "$FOUND" = "0" ]; then
-            echo "===== tunnel_page.log (no URL found) ====="
-            cat /tmp/tunnel_page.log
             echo "===== server.log ====="
             cat /tmp/server.log || true
           fi
