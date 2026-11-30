@@ -161,11 +161,22 @@ jobs:
       - name: Start combined page tunnel
         run: |
           nohup cloudflared tunnel --url http://localhost:9000 > /tmp/tunnel_page.log 2>&1 &
-          for i in $(seq 1 30); do
+          FOUND=0
+          for i in $(seq 1 60); do
             URL=$(grep -oE 'https://[a-zA-Z0-9.-]+\.trycloudflare\.com' /tmp/tunnel_page.log | head -1)
-            if [ -n "$URL" ]; then echo "PAGE URL: $URL"; break; fi
-            sleep 2
+            if [ -n "$URL" ]; then
+              echo "PAGE URL: $URL"
+              FOUND=1
+              break
+            fi
+            sleep 3
           done
+          if [ "$FOUND" = "0" ]; then
+            echo "===== tunnel_page.log (no URL found) ====="
+            cat /tmp/tunnel_page.log
+            echo "===== server.log ====="
+            cat /tmp/server.log || true
+          fi
 
       - name: Keep alive
         run: sleep 18000
