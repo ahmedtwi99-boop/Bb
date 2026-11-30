@@ -59,16 +59,27 @@ jobs:
         run: |
           docker exec -u 0 android-container bash -c "apt-get update -qq && apt-get install -y -qq python3-pip >/dev/null"
           docker exec -u 0 android-container bash -c "pip3 install --quiet --break-system-packages mitmproxy"
-          docker exec -u 0 -d android-container bash -c "mitmdump --listen-port 8080 > /tmp/mitm.log 2>&1"
+          docker exec -u 0 -e HOME=/root -d android-container bash -c "mkdir -p /root/.mitmproxy && mitmdump --listen-port 8080 > /tmp/mitm.log 2>&1"
           sleep 10
 
       - name: Install CA certificate as system cert
         run: |
-          for i in $(seq 1 15); do
-            docker exec -u 0 android-container test -f /root/.mitmproxy/mitmproxy-ca-cert.pem && break
-            sleep 2
+          CERT_PATH=""
+          for i in $(seq 1 40); do
+            FOUND=$(docker exec -u 0 -e HOME=/root android-container bash -c "find / -xdev -iname 'mitmproxy-ca-cert.pem' 2>/dev/null | head -1")
+            if [ -n "$FOUND" ]; then
+              CERT_PATH="$FOUND"
+              echo "cert found at: $CERT_PATH"
+              break
+            fi
+            sleep 3
           done
-          docker exec -u 0 android-container cat /root/.mitmproxy/mitmproxy-ca-cert.pem > /tmp/mitm-ca.pem
+          if [ -z "$CERT_PATH" ]; then
+            echo "Cert not found, mitm.log contents:"
+            docker exec -u 0 android-container cat /tmp/mitm.log || true
+            exit 1
+          fi
+          docker exec -u 0 android-container cat "$CERT_PATH" > /tmp/mitm-ca.pem
           HASH=$(openssl x509 -inform PEM -subject_hash_old -in /tmp/mitm-ca.pem | head -1)
           cp /tmp/mitm-ca.pem /tmp/${HASH}.0
           docker exec -u 0 android-container adb root
