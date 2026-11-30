@@ -121,14 +121,26 @@ jobs:
           with open("/tmp/screen_url.txt") as f:
               SCREEN_URL = f.read().strip()
 
-          TEMPLATE = """<html><head><meta http-equiv="refresh" content="3">
+          PAGE = """<html><head>
           <style>
           body{{margin:0;background:#111;color:#0f0;font-family:monospace;}}
-          iframe{{width:100%;height:55vh;border:none;}}
-          pre{{white-space:pre-wrap;word-break:break-all;padding:10px;font-size:13px;}}
-          </style></head><body>
+          iframe{{width:100%;height:55vh;border:none;display:block;}}
+          pre{{white-space:pre-wrap;word-break:break-all;padding:10px;font-size:13px;margin:0;}}
+          </style>
+          <script>
+          async function refreshLog(){{
+            try {{
+              const r = await fetch('/log');
+              const t = await r.text();
+              document.getElementById('log').textContent = t;
+            }} catch(e) {{}}
+            setTimeout(refreshLog, 3000);
+          }}
+          window.onload = refreshLog;
+          </script>
+          </head><body>
           <iframe src="{screen_url}"></iframe>
-          <pre>{log}</pre>
+          <pre id="log">loading...</pre>
           </body></html>"""
 
           def get_log():
@@ -137,17 +149,22 @@ jobs:
                       ["docker", "exec", "-u", "root", "android-container", "tail", "-n", "400", "/tmp/mitm.log"],
                       capture_output=True, text=True, timeout=10,
                   )
-                  return out.stdout.replace("<", "&lt;").replace(">", "&gt;")
+                  return out.stdout
               except Exception as e:
                   return str(e)
 
           class Handler(http.server.BaseHTTPRequestHandler):
               def do_GET(self):
-                  self.send_response(200)
-                  self.send_header("Content-type", "text/html; charset=utf-8")
-                  self.end_headers()
-                  html = TEMPLATE.format(screen_url=SCREEN_URL, log=get_log())
-                  self.wfile.write(html.encode())
+                  if self.path == "/log":
+                      self.send_response(200)
+                      self.send_header("Content-type", "text/plain; charset=utf-8")
+                      self.end_headers()
+                      self.wfile.write(get_log().encode())
+                  else:
+                      self.send_response(200)
+                      self.send_header("Content-type", "text/html; charset=utf-8")
+                      self.end_headers()
+                      self.wfile.write(PAGE.format(screen_url=SCREEN_URL).encode())
 
               def log_message(self, *args):
                   pass
