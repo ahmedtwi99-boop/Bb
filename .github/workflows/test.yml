@@ -106,12 +106,39 @@ jobs:
       - name: Start screen tunnel
         run: |
           nohup cloudflared tunnel --url http://localhost:6080 > /tmp/tunnel_screen.log 2>&1 &
-          for i in $(seq 1 30); do
+          FOUND=0
+          for i in $(seq 1 60); do
             URL=$(grep -oE 'https://[a-zA-Z0-9.-]+\.trycloudflare\.com' /tmp/tunnel_screen.log | head -1)
-            if [ -n "$URL" ]; then echo "$URL" > /tmp/screen_url.txt; break; fi
-            sleep 2
+            if [ -n "$URL" ]; then
+              echo "$URL" > /tmp/screen_url.txt
+              echo "SCREEN URL: $URL"
+              FOUND=1
+              break
+            fi
+            sleep 3
           done
-          cat /tmp/screen_url.txt
+          if [ "$FOUND" = "0" ]; then
+            echo "===== tunnel_screen.log (no URL found, retrying with a fresh process) ====="
+            cat /tmp/tunnel_screen.log
+            pkill cloudflared || true
+            sleep 5
+            nohup cloudflared tunnel --url http://localhost:6080 > /tmp/tunnel_screen2.log 2>&1 &
+            for i in $(seq 1 60); do
+              URL=$(grep -oE 'https://[a-zA-Z0-9.-]+\.trycloudflare\.com' /tmp/tunnel_screen2.log | head -1)
+              if [ -n "$URL" ]; then
+                echo "$URL" > /tmp/screen_url.txt
+                echo "SCREEN URL (retry): $URL"
+                FOUND=1
+                break
+              fi
+              sleep 3
+            done
+          fi
+          if [ "$FOUND" = "0" ]; then
+            echo "===== tunnel_screen2.log ====="
+            cat /tmp/tunnel_screen2.log || true
+            echo "FAILED_NO_URL" > /tmp/screen_url.txt
+          fi
 
       - name: Build combined page server
         run: |
