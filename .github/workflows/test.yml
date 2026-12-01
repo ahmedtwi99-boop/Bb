@@ -1,4 +1,4 @@
-name: inspect-app
+name: test-root-playstore
 
 on:
   workflow_dispatch:
@@ -6,422 +6,73 @@ on:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Install cloudflared and nginx
-        run: |
-          curl -L -o cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
-          chmod +x cloudflared
-          sudo mv cloudflared /usr/local/bin/
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq nginx
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
-      - name: Download app
-        run: |
-          mkdir -p /tmp/app
-          gh release download --pattern "*.apks" --dir /tmp/app --clobber || gh release download v1 --pattern "*.apks" --dir /tmp/app --clobber
-          cd /tmp/app
-          mkdir -p split
-          unzip -o *.apks -d split
-          ls -la split
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Run emulator container
+      - name: Install system image
         run: |
-          docker run --privileged -d \
-            -p 6080:6080 \
-            --device /dev/kvm \
-            -e WEB_VNC=true \
-            --name android-container \
-            budtmo/docker-android:emulator_12.0
+          yes | sdkmanager --licenses || true
+          sdkmanager "system-images;android-33;google_apis;x86_64"
 
-      - name: Wait for emulator to boot
+      - name: Create AVD normally
         run: |
+          echo "no" | avdmanager create avd -n test_avd -k "system-images;android-33;google_apis;x86_64" -d pixel_5 --force
+
+      - name: Apply the root+playstore trick
+        run: |
+          CONFIG=~/.android/avd/test_avd.avd/config.ini
+          echo "----- config before edit -----"
+          cat "$CONFIG"
+          sed -i 's/^PlayStore.enabled.*/PlayStore.enabled=true/' "$CONFIG"
+          if ! grep -q "^PlayStore.enabled" "$CONFIG"; then
+            echo "PlayStore.enabled=true" >> "$CONFIG"
+          fi
+          echo "----- config after edit -----"
+          cat "$CONFIG"
+
+      - name: Boot emulator
+        run: |
+          $ANDROID_HOME/emulator/emulator -avd test_avd -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none &
+          adb wait-for-device
           for i in $(seq 1 60); do
-            STATUS=$(docker exec android-container adb shell getprop sys.boot_completed 2>/dev/null || true)
-            if [ "$STATUS" = "1" ]; then
-              echo "booted"
-              break
-            fi
+            STATUS=$(adb shell getprop sys.boot_completed 2>/dev/null || true)
+            if [ "$STATUS" = "1" ]; then echo "booted"; break; fi
             sleep 5
           done
           sleep 10
 
-      - name: Install mitmproxy with structured logging
+      - name: TEST 1 - Check root
         run: |
-          docker exec -u 0 android-container bash -c "apt-get update -qq && apt-get install -y -qq python3-pip >/dev/null"
-          docker exec -u 0 android-container bash -c "pip3 install --quiet --break-system-packages mitmproxy"
-          cat << 'ADDONEOF' > /tmp/mitm_addon.py
-          import json
-
-          def response(flow):
-              try:
-                  entry = {
-                      "method": flow.request.method,
-                      "url": flow.request.pretty_url,
-                      "host": flow.request.pretty_host,
-                      "status": flow.response.status_code,
-                      "size": len(flow.response.raw_content or b""),
-                  }
-                  with open("/tmp/mitm_requests.jsonl", "a") as f:
-                      f.write(json.dumps(entry) + "\n")
-              except Exception:
-                  pass
-
-          def error(flow):
-              try:
-                  entry = {
-                      "method": flow.request.method if flow.request else "?",
-                      "url": flow.request.pretty_url if flow.request else "?",
-                      "host": flow.request.pretty_host if flow.request else "?",
-                      "status": 0,
-                      "size": 0,
-                  }
-                  with open("/tmp/mitm_requests.jsonl", "a") as f:
-                      f.write(json.dumps(entry) + "\n")
-              except Exception:
-                  pass
-          ADDONEOF
-          docker cp /tmp/mitm_addon.py android-container:/tmp/mitm_addon.py
-          docker exec -u 0 -e HOME=/root -d android-container bash -c "mkdir -p /root/.mitmproxy && touch /tmp/mitm_requests.jsonl && mitmdump --listen-port 8080 -s /tmp/mitm_addon.py > /tmp/mitm.log 2>&1"
-          sleep 10
-
-      - name: Install CA certificate as system cert
-        run: |
-          CERT_PATH=""
-          for i in $(seq 1 40); do
-            FOUND=$(docker exec -u 0 -e HOME=/root android-container bash -c "find / -xdev -iname 'mitmproxy-ca-cert.pem' 2>/dev/null | head -1")
-            if [ -n "$FOUND" ]; then
-              CERT_PATH="$FOUND"
-              echo "cert found at: $CERT_PATH"
-              break
-            fi
-            sleep 3
-          done
-          if [ -z "$CERT_PATH" ]; then
-            echo "Cert not found, mitm.log contents:"
-            docker exec -u 0 android-container cat /tmp/mitm.log || true
-            exit 1
-          fi
-          docker exec -u 0 android-container cat "$CERT_PATH" > /tmp/mitm-ca.pem
-          HASH=$(openssl x509 -inform PEM -subject_hash_old -in /tmp/mitm-ca.pem | head -1)
-          cp /tmp/mitm-ca.pem /tmp/${HASH}.0
-
-          docker exec -u 0 android-container adb root
+          echo "===== adb root test ====="
+          adb root
           sleep 3
-          docker exec -u 0 android-container adb shell "setenforce 0" || true
-          docker exec -u 0 android-container adb shell "mkdir -p /data/local/tmp/cacerts_backup && cp -f /system/etc/security/cacerts/* /data/local/tmp/cacerts_backup/" || true
-          docker cp /tmp/${HASH}.0 android-container:/tmp/${HASH}.0
-          docker exec -u 0 android-container adb push /tmp/${HASH}.0 /data/local/tmp/cacerts_backup/${HASH}.0
-          docker exec -u 0 android-container adb shell "mount -t tmpfs tmpfs /system/etc/security/cacerts"
-          docker exec -u 0 android-container adb shell "cp -f /data/local/tmp/cacerts_backup/* /system/etc/security/cacerts/"
-          docker exec -u 0 android-container adb shell "chmod 644 /system/etc/security/cacerts/*"
-          docker exec -u 0 android-container adb shell "chown 0:0 /system/etc/security/cacerts/*" || true
-          docker exec -u 0 android-container adb shell "restorecon -R /system/etc/security/cacerts" || true
-          sleep 2
+          adb shell whoami
+          adb shell id
 
-      - name: Set proxy and install app
+      - name: TEST 2 - Check Play Store presence
         run: |
-          docker exec -u 0 android-container adb shell settings put global http_proxy 10.0.2.2:8080
-          docker cp /tmp/app/split android-container:/tmp/split
-          docker exec -u 0 android-container bash -c "adb install-multiple /tmp/split/*.apk"
-          docker exec -u 0 android-container adb shell monkey -p com.thmanyah.shasha -c android.intent.category.LAUNCHER 1
+          echo "===== Play Store package check ====="
+          adb shell pm list packages | grep -i vending || echo "NOT FOUND: com.android.vending missing"
+          adb shell dumpsys package com.android.vending | grep -i versionName || echo "could not get version"
 
-      - name: Build index.html and page server
+      - name: TEST 3 - Check build props
         run: |
-          cat << 'HTMLEOF' > /tmp/index.html
-          <!DOCTYPE html>
-          <html lang="ar" dir="rtl">
-          <head>
-          <meta charset="utf-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-          <title>فاحص التطبيق</title>
-          <style>
-            :root{
-              --bg:#0b0e12; --panel:#13171d; --border:#232a33;
-              --txt:#e6e6e6; --muted:#8a94a3; --accent:#5ab0ff;
-              --ok:#55d16b; --warn:#f3b94f; --err:#ff6161;
-            }
-            *{box-sizing:border-box;}
-            html,body{margin:0;background:var(--bg);color:var(--txt);
-              font-family:-apple-system,system-ui,"Segoe UI",Tahoma,sans-serif;height:100%;}
-            header{display:flex;align-items:center;gap:8px;padding:10px 14px;
-              background:var(--panel);border-bottom:1px solid var(--border);}
-            header .dot{width:9px;height:9px;border-radius:50%;background:var(--ok);
-              box-shadow:0 0 6px var(--ok);}
-            header h1{font-size:15px;margin:0;flex:1;}
-            header button{background:var(--border);color:var(--txt);border:none;
-              border-radius:6px;padding:6px 10px;font-size:12px;}
-
-            .screen-wrap{position:relative;background:#000;}
-            iframe{width:100%;height:46vh;border:none;display:block;transition:height .2s;}
-            .screen-wrap.full iframe{height:88vh;}
-
-            .tabs{display:flex;border-bottom:1px solid var(--border);background:var(--panel);}
-            .tabs button{flex:1;padding:10px;background:none;border:none;color:var(--muted);
-              font-size:13px;border-bottom:2px solid transparent;}
-            .tabs button.active{color:var(--accent);border-color:var(--accent);}
-
-            .panel{padding:8px 10px;overflow:auto;height:calc(54vh - 90px);}
-            .screen-wrap.full ~ .tabs ~ .panel{height:calc(12vh - 10px);}
-
-            table{width:100%;border-collapse:collapse;font-size:12px;}
-            th{text-align:right;color:var(--muted);font-weight:normal;padding:4px 6px;
-              position:sticky;top:0;background:var(--panel);}
-            td{padding:5px 6px;border-top:1px solid var(--border);vertical-align:top;}
-            tr:active{background:#1c232c;}
-            .method{font-weight:bold;color:var(--accent);}
-            .status-ok{color:var(--ok);}
-            .status-warn{color:var(--warn);}
-            .status-err{color:var(--err);}
-            .url-cell{max-width:46vw;overflow:hidden;text-overflow:ellipsis;
-              white-space:nowrap;direction:ltr;text-align:left;color:#cfd6e0;}
-            .url-cell.open{white-space:normal;word-break:break-all;}
-            .host{color:#9fd3ff;}
-
-            pre{white-space:pre-wrap;word-break:break-all;font-size:11.5px;
-              margin:0;color:var(--warn);}
-            .fatal{color:var(--err);font-weight:bold;}
-            .empty{color:var(--muted);font-size:13px;padding:20px 8px;text-align:center;}
-          </style>
-          </head>
-          <body>
-            <header>
-              <span class="dot"></span>
-              <h1>فاحص التطبيق</h1>
-              <button onclick="toggleFull()">تكبير الشاشة</button>
-            </header>
-
-            <div class="screen-wrap" id="screenWrap">
-              <iframe src="/screen/"></iframe>
-            </div>
-
-            <div class="tabs">
-              <button class="active" id="tabReqBtn" onclick="showTab('req')">الطلبات</button>
-              <button id="tabCrashBtn" onclick="showTab('crash')">الأعطال</button>
-            </div>
-
-            <div class="panel" id="reqPanel">
-              <table id="reqTable">
-                <thead><tr><th>method</th><th>host</th><th>path</th><th>status</th><th>size</th></tr></thead>
-                <tbody id="reqBody"></tbody>
-              </table>
-              <div class="empty" id="reqEmpty" style="display:none">
-                ما فيه طلبات لسا — افتح التطبيق وشغّل بث أو فيديو
-              </div>
-            </div>
-
-            <div class="panel" id="crashPanel" style="display:none">
-              <pre id="crashText">جاري التحميل...</pre>
-            </div>
-
-          <script>
-            function toggleFull(){
-              document.getElementById('screenWrap').classList.toggle('full');
-            }
-            function showTab(name){
-              document.getElementById('reqPanel').style.display = name==='req' ? 'block':'none';
-              document.getElementById('crashPanel').style.display = name==='crash' ? 'block':'none';
-              document.getElementById('tabReqBtn').classList.toggle('active', name==='req');
-              document.getElementById('tabCrashBtn').classList.toggle('active', name==='crash');
-            }
-            function statusClass(s){
-              if(s>=200 && s<300) return 'status-ok';
-              if(s>=400) return 'status-err';
-              if(s===0) return 'status-err';
-              return 'status-warn';
-            }
-            function esc(s){
-              return (s+'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-            }
-            function toggleUrl(el){ el.classList.toggle('open'); }
-
-            async function refresh(){
-              try{
-                const r = await fetch('/data');
-                const d = await r.json();
-                const body = document.getElementById('reqBody');
-                const empty = document.getElementById('reqEmpty');
-                if(!d.requests || d.requests.length===0){
-                  body.innerHTML = '';
-                  empty.style.display = 'block';
-                } else {
-                  empty.style.display = 'none';
-                  body.innerHTML = d.requests.map(function(it){
-                    var path = it.url.replace(/^https?:\/\/[^\/]+/, '') || '/';
-                    return '<tr>'
-                      + '<td class="method">'+esc(it.method)+'</td>'
-                      + '<td class="host">'+esc(it.host)+'</td>'
-                      + '<td class="url-cell" onclick="toggleUrl(this)">'+esc(path)+'</td>'
-                      + '<td class="'+statusClass(it.status)+'">'+(it.status||'-')+'</td>'
-                      + '<td>'+esc(it.sizeHuman)+'</td>'
-                      + '</tr>';
-                  }).join('');
-                }
-                var crashEl = document.getElementById('crashText');
-                var crashRaw = esc(d.crash || '(ما فيه أعطال لين الحين)');
-                crashRaw = crashRaw.replace(/(FATAL[^\n]*|SIGILL[^\n]*|SIGSEGV[^\n]*|Fatal signal[^\n]*)/g,
-                  '<span class="fatal">$1</span>');
-                crashEl.innerHTML = crashRaw;
-              }catch(e){}
-              setTimeout(refresh, 3000);
-            }
-            window.onload = refresh;
-          </script>
-          </body>
-          </html>
-          HTMLEOF
-
-          cat << 'PYEOF' > /tmp/server.py
-          import subprocess, http.server, socketserver, json, re
-
-          NOISE = [
-              "googleapis.com", "google.com", "gstatic.com", "doubleclick.net",
-              "crashlytics.com", "googleadservices.com", "google-analytics.com",
-              "app-measurement.com", "firebase", "sentry.io", "samsungapps",
-              "gvt1.com", "gvt2.com", "googlesyndication", "gmscompliance",
-              "connectivitycheck", "clients3.google", "play.googleapis",
-          ]
-
-          def human_size(n):
-              try:
-                  n = int(n)
-              except Exception:
-                  return str(n)
-              for unit in ["b", "kb", "mb", "gb"]:
-                  if n < 1024:
-                      return f"{n:.0f}{unit}" if unit == "b" else f"{n:.1f}{unit}"
-                  n /= 1024
-              return f"{n:.1f}tb"
-
-          def get_requests():
-              try:
-                  out = subprocess.run(
-                      ["docker", "exec", "-u", "0", "android-container",
-                       "tail", "-n", "500", "/tmp/mitm_requests.jsonl"],
-                      capture_output=True, text=True, timeout=10,
-                  )
-                  raw = out.stdout
-              except Exception:
-                  return []
-              rows = []
-              for ln in raw.splitlines():
-                  ln = ln.strip()
-                  if not ln:
-                      continue
-                  try:
-                      d = json.loads(ln)
-                  except Exception:
-                      continue
-                  host = (d.get("host") or "").lower()
-                  if any(n in host for n in NOISE):
-                      continue
-                  d["sizeHuman"] = human_size(d.get("size", 0))
-                  rows.append(d)
-              return rows[-200:]
-
-          def get_crash():
-              try:
-                  out = subprocess.run(
-                      ["docker", "exec", "-u", "0", "android-container", "adb", "logcat", "-d", "-t", "200",
-                       "*:E", "AndroidRuntime:E"],
-                      capture_output=True, text=True, timeout=10,
-                  )
-                  return out.stdout.strip()
-              except Exception as e:
-                  return str(e)
-
-          with open("/tmp/index.html", "rb") as f:
-              INDEX_HTML = f.read()
-
-          class Handler(http.server.BaseHTTPRequestHandler):
-              def do_GET(self):
-                  if self.path == "/data":
-                      payload = json.dumps({
-                          "requests": get_requests(),
-                          "crash": get_crash(),
-                      })
-                      self.send_response(200)
-                      self.send_header("Content-type", "application/json; charset=utf-8")
-                      self.end_headers()
-                      self.wfile.write(payload.encode())
-                  else:
-                      self.send_response(200)
-                      self.send_header("Content-type", "text/html; charset=utf-8")
-                      self.end_headers()
-                      self.wfile.write(INDEX_HTML)
-
-              def log_message(self, *args):
-                  pass
-
-          with socketserver.TCPServer(("0.0.0.0", 9000), Handler) as httpd:
-              httpd.serve_forever()
-          PYEOF
-          nohup python3 /tmp/server.py > /tmp/server.log 2>&1 &
-          sleep 3
-
-      - name: Configure nginx reverse proxy
-        run: |
-          sudo tee /etc/nginx/sites-available/proxy.conf > /dev/null << 'EOF'
-          server {
-            listen 7000;
-
-            location /screen/ {
-              proxy_pass http://127.0.0.1:6080/;
-              proxy_http_version 1.1;
-              proxy_set_header Upgrade $http_upgrade;
-              proxy_set_header Connection "upgrade";
-              proxy_set_header Host $host;
-              proxy_read_timeout 3600;
-            }
-
-            location / {
-              proxy_pass http://127.0.0.1:9000;
-              proxy_http_version 1.1;
-            }
-          }
-          EOF
-          sudo rm -f /etc/nginx/sites-enabled/default
-          sudo ln -sf /etc/nginx/sites-available/proxy.conf /etc/nginx/sites-enabled/proxy.conf
-          sudo nginx -t
-          sudo systemctl restart nginx
-
-      - name: Start tunnel
-        run: |
-          FOUND=0
-          for attempt in $(seq 1 6); do
-            pkill cloudflared || true
-            sleep 2
-            LOGFILE="/tmp/tunnel_${attempt}.log"
-            nohup cloudflared tunnel --url http://localhost:7000 > "$LOGFILE" 2>&1 &
-            for i in $(seq 1 20); do
-              URL=$(grep -oE 'https://[a-zA-Z0-9.-]+\.trycloudflare\.com' "$LOGFILE" | head -1)
-              if [ -n "$URL" ]; then
-                echo "PAGE URL (attempt $attempt): $URL"
-                FOUND=1
-                break
-              fi
-              sleep 3
-            done
-            if [ "$FOUND" = "1" ]; then break; fi
-            echo "===== attempt $attempt failed, log: ====="
-            cat "$LOGFILE"
-            echo "waiting before retry..."
-            sleep 25
-          done
-          if [ "$FOUND" = "0" ]; then
-            echo "===== server.log ====="
-            cat /tmp/server.log || true
-          fi
-
-      - name: Keep alive
-        run: sleep 18000
+          echo "===== build fingerprint ====="
+          adb shell getprop ro.build.type
+          adb shell getprop ro.build.tags
+          adb shell getprop ro.debuggable
+          adb shell getprop ro.secure
