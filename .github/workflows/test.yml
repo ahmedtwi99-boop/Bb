@@ -1,4 +1,4 @@
-name: test-root-playstore
+name: inspect-app-full
 
 on:
   workflow_dispatch:
@@ -6,7 +6,7 @@ on:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 300
     env:
       ANDROID_HOME: /home/runner/android-sdk
       ANDROID_SDK_ROOT: /home/runner/android-sdk
@@ -22,6 +22,21 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb x11vnc novnc websockify nginx python3-pip unzip curl
+
+      - name: Install cloudflared
+        run: |
+          curl -L -o cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          chmod +x cloudflared
+          sudo mv cloudflared /usr/local/bin/
+
+      - name: Install mitmproxy and frida-tools
+        run: |
+          pip install --break-system-packages --quiet mitmproxy frida-tools
 
       - name: Install Android SDK command-line tools manually
         run: |
@@ -40,16 +55,16 @@ jobs:
           yes | sdkmanager --licenses --sdk_root="$ANDROID_HOME" || true
           sdkmanager --sdk_root="$ANDROID_HOME" "platform-tools" "emulator" "system-images;android-33;google_apis;x86_64"
 
-      - name: Create AVD normally
+      - name: Create AVD
         run: |
-          echo "no" | avdmanager create avd -n test_avd -k "system-images;android-33;google_apis;x86_64" -d pixel_5 --force --sdcard 512M
+          echo "no" | avdmanager create avd -n inspect_avd -k "system-images;android-33;google_apis;x86_64" -d pixel_5 --force --sdcard 1024M
 
       - name: Locate AVD home
         run: |
-          AVD_DIR=$(find / -xdev -path '*/avd/test_avd.avd' -type d 2>/dev/null | head -1)
+          AVD_DIR=$(find / -xdev -path '*/avd/inspect_avd.avd' -type d 2>/dev/null | head -1)
           echo "Found AVD dir at: $AVD_DIR"
           if [ -z "$AVD_DIR" ]; then
-            echo "AVD directory not found anywhere, listing any .avd dirs:"
+            echo "AVD directory not found, listing any .avd dirs:"
             find / -xdev -iname "*.avd" -type d 2>/dev/null
             exit 1
           fi
@@ -69,37 +84,515 @@ jobs:
           echo "----- config after edit -----"
           cat "$CONFIG"
 
+      - name: Start virtual display
+        run: |
+          Xvfb :99 -screen 0 1280x800x24 &
+          sleep 3
+          echo "DISPLAY=:99" >> $GITHUB_ENV
+
       - name: Boot emulator
         run: |
-          nohup "$ANDROID_HOME/emulator/emulator" -avd test_avd -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none > /tmp/emulator.log 2>&1 &
+          nohup "$ANDROID_HOME/emulator/emulator" -avd inspect_avd \
+            -gpu swiftshader_indirect -no-audio -camera-back none \
+            -memory 4096 -partition-size 6144 -no-snapshot \
+            > /tmp/emulator.log 2>&1 &
           adb wait-for-device
-          for i in $(seq 1 60); do
+          for i in $(seq 1 90); do
             STATUS=$(adb shell getprop sys.boot_completed 2>/dev/null || true)
             if [ "$STATUS" = "1" ]; then echo "booted"; break; fi
             sleep 5
           done
-          sleep 10
+          sleep 15
           echo "----- emulator.log tail -----"
-          tail -50 /tmp/emulator.log || true
+          tail -60 /tmp/emulator.log || true
 
-      - name: TEST 1 - Check root
+      - name: Start VNC + noVNC
         run: |
-          echo "===== adb root test ====="
+          x11vnc -display :99 -nopw -listen 0.0.0.0 -xkb -forever -shared -rfbport 5900 > /tmp/x11vnc.log 2>&1 &
+          sleep 3
+          nohup websockify --web=/usr/share/novnc 6080 localhost:5900 > /tmp/websockify.log 2>&1 &
+          sleep 3
+          echo "----- x11vnc.log -----"
+          cat /tmp/x11vnc.log || true
+          echo "----- websockify.log -----"
+          cat /tmp/websockify.log || true
+
+      - name: Start mitmproxy with structured logging
+        run: |
+          cat << 'ADDONEOF' > /tmp/mitm_addon.py
+          import json
+
+          def response(flow):
+              try:
+                  entry = {
+                      "method": flow.request.method,
+                      "url": flow.request.pretty_url,
+                      "host": flow.request.pretty_host,
+                      "status": flow.response.status_code,
+                      "size": len(flow.response.raw_content or b""),
+                  }
+                  with open("/tmp/mitm_requests.jsonl", "a") as f:
+                      f.write(json.dumps(entry) + "\n")
+              except Exception:
+                  pass
+
+          def error(flow):
+              try:
+                  entry = {
+                      "method": flow.request.method if flow.request else "?",
+                      "url": flow.request.pretty_url if flow.request else "?",
+                      "host": flow.request.pretty_host if flow.request else "?",
+                      "status": 0,
+                      "size": 0,
+                  }
+                  with open("/tmp/mitm_requests.jsonl", "a") as f:
+                      f.write(json.dumps(entry) + "\n")
+              except Exception:
+                  pass
+          ADDONEOF
+          touch /tmp/mitm_requests.jsonl
+          nohup mitmdump --listen-port 8080 -s /tmp/mitm_addon.py > /tmp/mitm.log 2>&1 &
+          sleep 8
+
+      - name: Install CA certificate as system cert
+        run: |
+          CERT_PATH=""
+          for i in $(seq 1 40); do
+            FOUND=$(find / -xdev -iname 'mitmproxy-ca-cert.pem' 2>/dev/null | head -1)
+            if [ -n "$FOUND" ]; then
+              CERT_PATH="$FOUND"
+              echo "cert found at: $CERT_PATH"
+              break
+            fi
+            sleep 3
+          done
+          if [ -z "$CERT_PATH" ]; then
+            echo "Cert not found, mitm.log contents:"
+            cat /tmp/mitm.log || true
+            exit 1
+          fi
+          HASH=$(openssl x509 -inform PEM -subject_hash_old -in "$CERT_PATH" | head -1)
+          cp "$CERT_PATH" /tmp/${HASH}.0
+
           adb root
           sleep 3
-          adb shell whoami || true
-          adb shell id || true
+          adb shell "setenforce 0" || true
+          adb shell "mkdir -p /data/local/tmp/cacerts_backup && cp -f /system/etc/security/cacerts/* /data/local/tmp/cacerts_backup/" || true
+          adb push /tmp/${HASH}.0 /data/local/tmp/cacerts_backup/${HASH}.0
+          adb shell "mount -t tmpfs tmpfs /system/etc/security/cacerts"
+          adb shell "cp -f /data/local/tmp/cacerts_backup/* /system/etc/security/cacerts/"
+          adb shell "chmod 644 /system/etc/security/cacerts/*"
+          adb shell "chown 0:0 /system/etc/security/cacerts/*" || true
+          adb shell "restorecon -R /system/etc/security/cacerts" || true
+          sleep 2
 
-      - name: TEST 2 - Check Play Store presence
+      - name: Set emulator proxy
         run: |
-          echo "===== Play Store package check ====="
-          adb shell pm list packages | grep -i vending || echo "NOT FOUND: com.android.vending missing"
-          adb shell dumpsys package com.android.vending 2>/dev/null | grep -i versionName || echo "could not get version"
+          adb shell settings put global http_proxy 10.0.2.2:8080
 
-      - name: TEST 3 - Check build props
+      - name: Install frida-server on device
         run: |
-          echo "===== build fingerprint ====="
-          adb shell getprop ro.build.type
-          adb shell getprop ro.build.tags
-          adb shell getprop ro.debuggable
-          adb shell getprop ro.secure
+          FRIDA_VER=$(frida --version)
+          echo "frida-tools client version: $FRIDA_VER"
+          curl -L -o frida-server.xz "https://github.com/frida/frida/releases/download/${FRIDA_VER}/frida-server-${FRIDA_VER}-android-x86_64.xz"
+          unxz -f frida-server.xz
+          adb push frida-server /data/local/tmp/frida-server
+          adb shell "chmod 755 /data/local/tmp/frida-server"
+          adb shell "/data/local/tmp/frida-server > /data/local/tmp/frida.log 2>&1 &"
+          sleep 5
+          frida-ps -U | head -5 || echo "frida-ps not responding yet"
+
+      - name: Write SSL unpinning script
+        run: |
+          cat << 'JSEOF' > /tmp/unpinning.js
+          Java.perform(function () {
+            console.log("[*] Universal SSL unpinning starting");
+
+            // OkHttp3 CertificatePinner
+            try {
+              var CertificatePinner = Java.use("okhttp3.CertificatePinner");
+              CertificatePinner.check.overload("java.lang.String", "java.util.List").implementation = function (a, b) {
+                console.log("[+] Bypassing OkHttp3 CertificatePinner.check(String, List) for " + a);
+                return;
+              };
+            } catch (e) {}
+            try {
+              var CertificatePinner2 = Java.use("okhttp3.CertificatePinner");
+              CertificatePinner2.check.overload("java.lang.String", "[Ljava.security.cert.Certificate;").implementation = function (a, b) {
+                console.log("[+] Bypassing OkHttp3 CertificatePinner.check(String, Certificate[]) for " + a);
+                return;
+              };
+            } catch (e) {}
+
+            // TrustManagerImpl (Conscrypt / Android default)
+            try {
+              var TrustManagerImpl = Java.use("com.android.org.conscrypt.TrustManagerImpl");
+              TrustManagerImpl.verifyChain.implementation = function (untrustedChain, trustAnchorChain, host, clientAuth, ocspData, tlsSctData) {
+                console.log("[+] Bypassing TrustManagerImpl.verifyChain for " + host);
+                return untrustedChain;
+              };
+            } catch (e) {}
+            try {
+              var TrustManagerImpl2 = Java.use("com.android.org.conscrypt.TrustManagerImpl");
+              TrustManagerImpl2.checkTrustedRecursive.implementation = function () {
+                console.log("[+] Bypassing TrustManagerImpl.checkTrustedRecursive");
+                return Java.use("java.util.ArrayList").$new();
+              };
+            } catch (e) {}
+
+            // Generic X509TrustManager custom implementations
+            try {
+              var X509TrustManager = Java.use("javax.net.ssl.X509TrustManager");
+              var TrustManagerClasses = Java.enumerateLoadedClassesSync()
+                .filter(function (c) { return c.indexOf("TrustManager") !== -1; });
+              TrustManagerClasses.forEach(function (className) {
+                try {
+                  var cls = Java.use(className);
+                  if (cls.checkServerTrusted) {
+                    cls.checkServerTrusted.overloads.forEach(function (ov) {
+                      ov.implementation = function () {
+                        console.log("[+] Bypassing custom checkServerTrusted in " + className);
+                        return;
+                      };
+                    });
+                  }
+                } catch (e) {}
+              });
+            } catch (e) {}
+
+            // HostnameVerifier - accept all
+            try {
+              var HostnameVerifier = Java.use("javax.net.ssl.HostnameVerifier");
+              var SSLContext = Java.use("javax.net.ssl.SSLContext");
+            } catch (e) {}
+            try {
+              var HttpsURLConnection = Java.use("javax.net.ssl.HttpsURLConnection");
+              HttpsURLConnection.setDefaultHostnameVerifier.implementation = function (verifier) {
+                console.log("[+] Bypassing HttpsURLConnection.setDefaultHostnameVerifier");
+              };
+              HttpsURLConnection.setHostnameVerifier.implementation = function (verifier) {
+                console.log("[+] Bypassing HttpsURLConnection.setHostnameVerifier (instance)");
+              };
+            } catch (e) {}
+
+            // WebView SSL errors
+            try {
+              var WebViewClient = Java.use("android.webkit.WebViewClient");
+              WebViewClient.onReceivedSslError.implementation = function (view, handler, error) {
+                console.log("[+] Bypassing WebViewClient.onReceivedSslError");
+                handler.proceed();
+              };
+            } catch (e) {}
+
+            console.log("[*] Universal SSL unpinning ready, watching for TLS calls...");
+          });
+          JSEOF
+
+      - name: Start Frida auto-attach watcher
+        run: |
+          cat << 'SHEOF' > /tmp/frida_watch.sh
+          #!/data/data/com.termux/files/usr/bin/env bash
+          PACKAGE="com.thmanyah.shasha"
+          while true; do
+            if frida-ps -U 2>/dev/null | grep -q "$PACKAGE"; then
+              echo "[watcher] $PACKAGE is running, attaching frida..."
+              frida -U -n "$PACKAGE" -l /tmp/unpinning.js >> /tmp/frida_session.log 2>&1
+              echo "[watcher] frida session ended, will retry in 5s"
+            fi
+            sleep 5
+          done
+          SHEOF
+          chmod +x /tmp/frida_watch.sh
+          nohup bash /tmp/frida_watch.sh > /tmp/frida_watch_outer.log 2>&1 &
+
+      - name: Build index.html and page server
+        run: |
+          cat << 'HTMLEOF' > /tmp/index.html
+          <!DOCTYPE html>
+          <html lang="ar" dir="rtl">
+          <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+          <title>فاحص التطبيق</title>
+          <style>
+            :root{
+              --bg:#0b0e12; --panel:#13171d; --border:#232a33;
+              --txt:#e6e6e6; --muted:#8a94a3; --accent:#5ab0ff;
+              --ok:#55d16b; --warn:#f3b94f; --err:#ff6161;
+            }
+            *{box-sizing:border-box;}
+            html,body{margin:0;background:var(--bg);color:var(--txt);
+              font-family:-apple-system,system-ui,"Segoe UI",Tahoma,sans-serif;height:100%;}
+            header{display:flex;align-items:center;gap:8px;padding:10px 14px;
+              background:var(--panel);border-bottom:1px solid var(--border);}
+            header .dot{width:9px;height:9px;border-radius:50%;background:var(--ok);
+              box-shadow:0 0 6px var(--ok);}
+            header h1{font-size:15px;margin:0;flex:1;}
+            header button{background:var(--border);color:var(--txt);border:none;
+              border-radius:6px;padding:6px 10px;font-size:12px;}
+
+            .screen-wrap{position:relative;background:#000;}
+            iframe{width:100%;height:50vh;border:none;display:block;transition:height .2s;}
+            .screen-wrap.full iframe{height:88vh;}
+
+            .tabs{display:flex;border-bottom:1px solid var(--border);background:var(--panel);}
+            .tabs button{flex:1;padding:10px;background:none;border:none;color:var(--muted);
+              font-size:13px;border-bottom:2px solid transparent;}
+            .tabs button.active{color:var(--accent);border-color:var(--accent);}
+
+            .panel{padding:8px 10px;overflow:auto;height:calc(50vh - 90px);}
+            .screen-wrap.full ~ .tabs ~ .panel{height:calc(12vh - 10px);}
+
+            table{width:100%;border-collapse:collapse;font-size:12px;}
+            th{text-align:right;color:var(--muted);font-weight:normal;padding:4px 6px;
+              position:sticky;top:0;background:var(--panel);}
+            td{padding:5px 6px;border-top:1px solid var(--border);vertical-align:top;}
+            .method{font-weight:bold;color:var(--accent);}
+            .status-ok{color:var(--ok);}
+            .status-warn{color:var(--warn);}
+            .status-err{color:var(--err);}
+            .url-cell{max-width:46vw;overflow:hidden;text-overflow:ellipsis;
+              white-space:nowrap;direction:ltr;text-align:left;color:#cfd6e0;}
+            .url-cell.open{white-space:normal;word-break:break-all;}
+            .host{color:#9fd3ff;}
+
+            pre{white-space:pre-wrap;word-break:break-all;font-size:11.5px;
+              margin:0;color:var(--warn);}
+            .fatal{color:var(--err);font-weight:bold;}
+            .empty{color:var(--muted);font-size:13px;padding:20px 8px;text-align:center;}
+          </style>
+          </head>
+          <body>
+            <header>
+              <span class="dot"></span>
+              <h1>فاحص التطبيق</h1>
+              <button onclick="toggleFull()">تكبير الشاشة</button>
+            </header>
+
+            <div class="screen-wrap" id="screenWrap">
+              <iframe src="/screen/vnc_lite.html?autoconnect=true&resize=scale&path=/screen/websockify"></iframe>
+            </div>
+
+            <div class="tabs">
+              <button class="active" id="tabReqBtn" onclick="showTab('req')">الطلبات</button>
+              <button id="tabCrashBtn" onclick="showTab('crash')">الأعطال / Frida</button>
+            </div>
+
+            <div class="panel" id="reqPanel">
+              <table id="reqTable">
+                <thead><tr><th>method</th><th>host</th><th>path</th><th>status</th><th>size</th></tr></thead>
+                <tbody id="reqBody"></tbody>
+              </table>
+              <div class="empty" id="reqEmpty" style="display:none">
+                ما فيه طلبات لسا — سجّل دخولك وثبّت التطبيق وشغّل بث
+              </div>
+            </div>
+
+            <div class="panel" id="crashPanel" style="display:none">
+              <pre id="crashText">جاري التحميل...</pre>
+            </div>
+
+          <script>
+            function toggleFull(){
+              document.getElementById('screenWrap').classList.toggle('full');
+            }
+            function showTab(name){
+              document.getElementById('reqPanel').style.display = name==='req' ? 'block':'none';
+              document.getElementById('crashPanel').style.display = name==='crash' ? 'block':'none';
+              document.getElementById('tabReqBtn').classList.toggle('active', name==='req');
+              document.getElementById('tabCrashBtn').classList.toggle('active', name==='crash');
+            }
+            function statusClass(s){
+              if(s>=200 && s<300) return 'status-ok';
+              if(s>=400) return 'status-err';
+              if(s===0) return 'status-err';
+              return 'status-warn';
+            }
+            function esc(s){
+              return (s+'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+            }
+            function toggleUrl(el){ el.classList.toggle('open'); }
+
+            async function refresh(){
+              try{
+                const r = await fetch('/data');
+                const d = await r.json();
+                const body = document.getElementById('reqBody');
+                const empty = document.getElementById('reqEmpty');
+                if(!d.requests || d.requests.length===0){
+                  body.innerHTML = '';
+                  empty.style.display = 'block';
+                } else {
+                  empty.style.display = 'none';
+                  body.innerHTML = d.requests.map(function(it){
+                    var path = it.url.replace(/^https?:\/\/[^\/]+/, '') || '/';
+                    return '<tr>'
+                      + '<td class="method">'+esc(it.method)+'</td>'
+                      + '<td class="host">'+esc(it.host)+'</td>'
+                      + '<td class="url-cell" onclick="toggleUrl(this)">'+esc(path)+'</td>'
+                      + '<td class="'+statusClass(it.status)+'">'+(it.status||'-')+'</td>'
+                      + '<td>'+esc(it.sizeHuman)+'</td>'
+                      + '</tr>';
+                  }).join('');
+                }
+                var crashEl = document.getElementById('crashText');
+                var crashRaw = esc(d.crash || '(ما فيه أعطال لين الحين)');
+                crashRaw = crashRaw.replace(/(FATAL[^\n]*|SIGILL[^\n]*|SIGSEGV[^\n]*|Fatal signal[^\n]*|\[\+\][^\n]*|\[\*\][^\n]*)/g,
+                  '<span class="fatal">$1</span>');
+                crashEl.innerHTML = crashRaw;
+              }catch(e){}
+              setTimeout(refresh, 3000);
+            }
+            window.onload = refresh;
+          </script>
+          </body>
+          </html>
+          HTMLEOF
+
+          cat << 'PYEOF' > /tmp/server.py
+          import subprocess, http.server, socketserver, json
+
+          NOISE = [
+              "googleapis.com", "google.com", "gstatic.com", "doubleclick.net",
+              "crashlytics.com", "googleadservices.com", "google-analytics.com",
+              "app-measurement.com", "firebase", "sentry.io", "samsungapps",
+              "gvt1.com", "gvt2.com", "googlesyndication", "gmscompliance",
+              "connectivitycheck", "clients3.google", "play.googleapis",
+              "play.google.com", "android.clients.google.com",
+          ]
+
+          def human_size(n):
+              try:
+                  n = int(n)
+              except Exception:
+                  return str(n)
+              for unit in ["b", "kb", "mb", "gb"]:
+                  if n < 1024:
+                      return f"{n:.0f}{unit}" if unit == "b" else f"{n:.1f}{unit}"
+                  n /= 1024
+              return f"{n:.1f}tb"
+
+          def get_requests():
+              try:
+                  with open("/tmp/mitm_requests.jsonl") as f:
+                      lines = f.readlines()[-500:]
+              except Exception:
+                  return []
+              rows = []
+              for ln in lines:
+                  ln = ln.strip()
+                  if not ln:
+                      continue
+                  try:
+                      d = json.loads(ln)
+                  except Exception:
+                      continue
+                  host = (d.get("host") or "").lower()
+                  if any(n in host for n in NOISE):
+                      continue
+                  d["sizeHuman"] = human_size(d.get("size", 0))
+                  rows.append(d)
+              return rows[-200:]
+
+          def get_crash():
+              out_parts = []
+              try:
+                  out = subprocess.run(
+                      ["adb", "logcat", "-d", "-t", "150", "*:E", "AndroidRuntime:E"],
+                      capture_output=True, text=True, timeout=10,
+                  )
+                  out_parts.append("--- logcat errors ---\n" + out.stdout.strip())
+              except Exception as e:
+                  out_parts.append(str(e))
+              try:
+                  with open("/tmp/frida_session.log") as f:
+                      out_parts.append("\n\n--- frida ---\n" + f.read()[-4000:])
+              except Exception:
+                  pass
+              return "\n".join(out_parts)
+
+          with open("/tmp/index.html", "rb") as f:
+              INDEX_HTML = f.read()
+
+          class Handler(http.server.BaseHTTPRequestHandler):
+              def do_GET(self):
+                  if self.path == "/data":
+                      payload = json.dumps({
+                          "requests": get_requests(),
+                          "crash": get_crash(),
+                      })
+                      self.send_response(200)
+                      self.send_header("Content-type", "application/json; charset=utf-8")
+                      self.end_headers()
+                      self.wfile.write(payload.encode())
+                  else:
+                      self.send_response(200)
+                      self.send_header("Content-type", "text/html; charset=utf-8")
+                      self.end_headers()
+                      self.wfile.write(INDEX_HTML)
+
+              def log_message(self, *args):
+                  pass
+
+          with socketserver.TCPServer(("0.0.0.0", 9000), Handler) as httpd:
+              httpd.serve_forever()
+          PYEOF
+          nohup python3 /tmp/server.py > /tmp/server.log 2>&1 &
+          sleep 3
+
+      - name: Configure nginx reverse proxy
+        run: |
+          sudo tee /etc/nginx/sites-available/proxy.conf > /dev/null << 'EOF'
+          server {
+            listen 7000;
+
+            location /screen/ {
+              proxy_pass http://127.0.0.1:6080/;
+              proxy_http_version 1.1;
+              proxy_set_header Upgrade $http_upgrade;
+              proxy_set_header Connection "upgrade";
+              proxy_set_header Host $host;
+              proxy_read_timeout 3600;
+            }
+
+            location / {
+              proxy_pass http://127.0.0.1:9000;
+              proxy_http_version 1.1;
+            }
+          }
+          EOF
+          sudo rm -f /etc/nginx/sites-enabled/default
+          sudo ln -sf /etc/nginx/sites-available/proxy.conf /etc/nginx/sites-enabled/proxy.conf
+          sudo nginx -t
+          sudo systemctl restart nginx
+
+      - name: Start tunnel
+        run: |
+          FOUND=0
+          for attempt in $(seq 1 6); do
+            pkill cloudflared || true
+            sleep 2
+            LOGFILE="/tmp/tunnel_${attempt}.log"
+            nohup cloudflared tunnel --url http://localhost:7000 > "$LOGFILE" 2>&1 &
+            for i in $(seq 1 20); do
+              URL=$(grep -oE 'https://[a-zA-Z0-9.-]+\.trycloudflare\.com' "$LOGFILE" | head -1)
+              if [ -n "$URL" ]; then
+                echo "PAGE URL (attempt $attempt): $URL"
+                FOUND=1
+                break
+              fi
+              sleep 3
+            done
+            if [ "$FOUND" = "1" ]; then break; fi
+            echo "===== attempt $attempt failed, log: ====="
+            cat "$LOGFILE"
+            echo "waiting before retry..."
+            sleep 25
+          done
+          if [ "$FOUND" = "0" ]; then
+            echo "===== server.log ====="
+            cat /tmp/server.log || true
+          fi
+
+      - name: Keep alive
+        run: sleep 18000
