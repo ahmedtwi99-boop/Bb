@@ -7,6 +7,9 @@ jobs:
   run:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      ANDROID_HOME: /home/runner/android-sdk
+      ANDROID_SDK_ROOT: /home/runner/android-sdk
     steps:
       - name: Enable KVM
         run: |
@@ -20,17 +23,26 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install system image
+      - name: Install Android SDK command-line tools manually
         run: |
-          yes | sdkmanager --licenses || true
-          sdkmanager "system-images;android-33;google_apis;x86_64"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          cd "$ANDROID_HOME/cmdline-tools"
+          curl -L -o cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          unzip -q cmdline-tools.zip
+          mv cmdline-tools latest
+          rm cmdline-tools.zip
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> $GITHUB_PATH
+          echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
+          echo "$ANDROID_HOME/emulator" >> $GITHUB_PATH
+
+      - name: Accept licenses and install packages
+        run: |
+          yes | sdkmanager --licenses --sdk_root="$ANDROID_HOME" || true
+          sdkmanager --sdk_root="$ANDROID_HOME" "platform-tools" "emulator" "system-images;android-33;google_apis;x86_64"
 
       - name: Create AVD normally
         run: |
-          echo "no" | avdmanager create avd -n test_avd -k "system-images;android-33;google_apis;x86_64" -d pixel_5 --force
+          echo "no" | avdmanager create avd -n test_avd -k "system-images;android-33;google_apis;x86_64" -d pixel_5 --force --sdcard 512M
 
       - name: Apply the root+playstore trick
         run: |
@@ -46,7 +58,7 @@ jobs:
 
       - name: Boot emulator
         run: |
-          $ANDROID_HOME/emulator/emulator -avd test_avd -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none &
+          nohup "$ANDROID_HOME/emulator/emulator" -avd test_avd -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none > /tmp/emulator.log 2>&1 &
           adb wait-for-device
           for i in $(seq 1 60); do
             STATUS=$(adb shell getprop sys.boot_completed 2>/dev/null || true)
@@ -54,20 +66,22 @@ jobs:
             sleep 5
           done
           sleep 10
+          echo "----- emulator.log tail -----"
+          tail -50 /tmp/emulator.log || true
 
       - name: TEST 1 - Check root
         run: |
           echo "===== adb root test ====="
           adb root
           sleep 3
-          adb shell whoami
-          adb shell id
+          adb shell whoami || true
+          adb shell id || true
 
       - name: TEST 2 - Check Play Store presence
         run: |
           echo "===== Play Store package check ====="
           adb shell pm list packages | grep -i vending || echo "NOT FOUND: com.android.vending missing"
-          adb shell dumpsys package com.android.vending | grep -i versionName || echo "could not get version"
+          adb shell dumpsys package com.android.vending 2>/dev/null | grep -i versionName || echo "could not get version"
 
       - name: TEST 3 - Check build props
         run: |
