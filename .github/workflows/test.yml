@@ -92,19 +92,45 @@ jobs:
 
       - name: Boot emulator
         run: |
+          echo "----- checking Xvfb is alive -----"
+          pgrep -a Xvfb || echo "Xvfb NOT running"
+
           nohup "$ANDROID_HOME/emulator/emulator" -avd inspect_avd \
             -gpu swiftshader_indirect -no-audio -camera-back none \
             -memory 4096 -partition-size 6144 -no-snapshot \
             > /tmp/emulator.log 2>&1 &
-          adb wait-for-device
-          for i in $(seq 1 90); do
+          EMU_PID=$!
+          sleep 10
+          echo "----- emulator process check -----"
+          if kill -0 $EMU_PID 2>/dev/null; then
+            echo "emulator process is alive (pid $EMU_PID)"
+          else
+            echo "emulator process DIED already"
+          fi
+          echo "----- early emulator.log -----"
+          cat /tmp/emulator.log || true
+
+          echo "----- waiting for adb device (max 120s) -----"
+          timeout 120 adb wait-for-device || echo "adb wait-for-device timed out"
+
+          echo "----- waiting for boot_completed (max 300s) -----"
+          BOOTED=0
+          for i in $(seq 1 60); do
             STATUS=$(adb shell getprop sys.boot_completed 2>/dev/null || true)
-            if [ "$STATUS" = "1" ]; then echo "booted"; break; fi
+            if [ "$STATUS" = "1" ]; then echo "booted"; BOOTED=1; break; fi
+            if ! kill -0 $EMU_PID 2>/dev/null; then
+              echo "emulator process died during boot wait"
+              break
+            fi
             sleep 5
           done
-          sleep 15
+          sleep 10
           echo "----- emulator.log tail -----"
-          tail -60 /tmp/emulator.log || true
+          tail -100 /tmp/emulator.log || true
+          if [ "$BOOTED" != "1" ]; then
+            echo "FAILED TO BOOT"
+            exit 1
+          fi
 
       - name: Start VNC + noVNC
         run: |
