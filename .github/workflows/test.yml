@@ -44,9 +44,22 @@ jobs:
         run: |
           echo "no" | avdmanager create avd -n test_avd -k "system-images;android-33;google_apis;x86_64" -d pixel_5 --force --sdcard 512M
 
+      - name: Locate AVD home
+        run: |
+          AVD_DIR=$(find / -xdev -path '*/avd/test_avd.avd' -type d 2>/dev/null | head -1)
+          echo "Found AVD dir at: $AVD_DIR"
+          if [ -z "$AVD_DIR" ]; then
+            echo "AVD directory not found anywhere, listing any .avd dirs:"
+            find / -xdev -iname "*.avd" -type d 2>/dev/null
+            exit 1
+          fi
+          AVD_HOME=$(dirname "$AVD_DIR")
+          echo "ANDROID_AVD_HOME=$AVD_HOME" >> $GITHUB_ENV
+          echo "AVD_CONFIG=$AVD_DIR/config.ini" >> $GITHUB_ENV
+
       - name: Apply the root+playstore trick
         run: |
-          CONFIG=~/.android/avd/test_avd.avd/config.ini
+          CONFIG="$AVD_CONFIG"
           echo "----- config before edit -----"
           cat "$CONFIG"
           sed -i 's/^PlayStore.enabled.*/PlayStore.enabled=true/' "$CONFIG"
