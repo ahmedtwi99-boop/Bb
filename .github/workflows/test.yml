@@ -439,15 +439,33 @@ jobs:
                       self.end_headers()
                       self.wfile.write(b"ok")
                   elif self.path.startswith("/launch-playstore"):
+                      msg_parts = []
                       try:
-                          out = subprocess.run(
-                              ["adb", "shell", "monkey", "-p", "com.android.vending",
-                               "-c", "android.intent.category.LAUNCHER", "1"],
+                          out1 = subprocess.run(
+                              ["adb", "shell", "am", "start", "-n",
+                               "com.android.vending/com.google.android.finsky.activities.MainActivity"],
                               capture_output=True, text=True, timeout=10,
                           )
-                          msg = (out.stdout + out.stderr).strip() or "لا يوجد رد"
+                          r1 = (out1.stdout + out1.stderr).strip()
+                          msg_parts.append("--- attempt 1 (explicit MainActivity) ---\n" + r1)
+                          if "Error" in r1 or "does not exist" in r1 or "Exception" in r1:
+                              out2 = subprocess.run(
+                                  ["adb", "shell", "monkey", "-p", "com.android.vending",
+                                   "-c", "android.intent.category.LAUNCHER", "1"],
+                                  capture_output=True, text=True, timeout=10,
+                              )
+                              r2 = (out2.stdout + out2.stderr).strip()
+                              msg_parts.append("--- attempt 2 (monkey launcher) ---\n" + r2)
+                              if "No activities found" in r2 or "aborted" in r2:
+                                  out3 = subprocess.run(
+                                      ["adb", "shell", "dumpsys", "package", "com.android.vending"],
+                                      capture_output=True, text=True, timeout=10,
+                                  )
+                                  activities = [l for l in out3.stdout.splitlines() if "Activity" in l or "activities" in l.lower()]
+                                  msg_parts.append("--- package activities ---\n" + "\n".join(activities[:30]))
                       except Exception as e:
-                          msg = str(e)
+                          msg_parts.append(str(e))
+                      msg = "\n".join(msg_parts) or "لا يوجد رد"
                       self.send_response(200)
                       self.send_header("Content-type", "text/plain; charset=utf-8")
                       self.end_headers()
