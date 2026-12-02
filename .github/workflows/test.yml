@@ -334,149 +334,11 @@ jobs:
           chmod +x /tmp/frida_watch.sh
           nohup bash /tmp/frida_watch.sh > /tmp/frida_watch_outer.log 2>&1 &
 
-      - name: Build index.html and page server
+      - name: Build page server
         run: |
-          cat << 'HTMLEOF' > /tmp/index.html
-          <!DOCTYPE html>
-          <html lang="ar" dir="rtl">
-          <head>
-          <meta charset="utf-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-          <title>فاحص التطبيق</title>
-          <style>
-            :root{
-              --bg:#0b0e12; --panel:#13171d; --border:#232a33;
-              --txt:#e6e6e6; --muted:#8a94a3; --accent:#5ab0ff;
-              --ok:#55d16b; --warn:#f3b94f; --err:#ff6161;
-            }
-            *{box-sizing:border-box;}
-            html,body{margin:0;background:var(--bg);color:var(--txt);
-              font-family:-apple-system,system-ui,"Segoe UI",Tahoma,sans-serif;height:100%;}
-            header{display:flex;align-items:center;gap:8px;padding:10px 14px;
-              background:var(--panel);border-bottom:1px solid var(--border);}
-            header .dot{width:9px;height:9px;border-radius:50%;background:var(--ok);
-              box-shadow:0 0 6px var(--ok);}
-            header h1{font-size:15px;margin:0;flex:1;}
-            header button{background:var(--border);color:var(--txt);border:none;
-              border-radius:6px;padding:6px 10px;font-size:12px;}
-
-            .screen-wrap{position:relative;background:#000;}
-            iframe{width:100%;height:50vh;border:none;display:block;transition:height .2s;}
-            .screen-wrap.full iframe{height:88vh;}
-
-            .tabs{display:flex;border-bottom:1px solid var(--border);background:var(--panel);}
-            .tabs button{flex:1;padding:10px;background:none;border:none;color:var(--muted);
-              font-size:13px;border-bottom:2px solid transparent;}
-            .tabs button.active{color:var(--accent);border-color:var(--accent);}
-
-            .panel{padding:8px 10px;overflow:auto;height:calc(50vh - 90px);}
-            .screen-wrap.full ~ .tabs ~ .panel{height:calc(12vh - 10px);}
-
-            table{width:100%;border-collapse:collapse;font-size:12px;}
-            th{text-align:right;color:var(--muted);font-weight:normal;padding:4px 6px;
-              position:sticky;top:0;background:var(--panel);}
-            td{padding:5px 6px;border-top:1px solid var(--border);vertical-align:top;}
-            .method{font-weight:bold;color:var(--accent);}
-            .status-ok{color:var(--ok);}
-            .status-warn{color:var(--warn);}
-            .status-err{color:var(--err);}
-            .url-cell{max-width:46vw;overflow:hidden;text-overflow:ellipsis;
-              white-space:nowrap;direction:ltr;text-align:left;color:#cfd6e0;}
-            .url-cell.open{white-space:normal;word-break:break-all;}
-            .host{color:#9fd3ff;}
-
-            pre{white-space:pre-wrap;word-break:break-all;font-size:11.5px;
-              margin:0;color:var(--warn);}
-            .fatal{color:var(--err);font-weight:bold;}
-            .empty{color:var(--muted);font-size:13px;padding:20px 8px;text-align:center;}
-          </style>
-          </head>
-          <body>
-            <header>
-              <span class="dot"></span>
-              <h1>فاحص التطبيق</h1>
-              <button onclick="toggleFull()">تكبير الشاشة</button>
-            </header>
-
-            <div class="screen-wrap" id="screenWrap">
-              <iframe src="/screen/vnc_lite.html?autoconnect=true&resize=scale&path=/screen/websockify"></iframe>
-            </div>
-
-            <div class="tabs">
-              <button class="active" id="tabReqBtn" onclick="showTab('req')">الطلبات</button>
-              <button id="tabCrashBtn" onclick="showTab('crash')">الأعطال / Frida</button>
-            </div>
-
-            <div class="panel" id="reqPanel">
-              <table id="reqTable">
-                <thead><tr><th>method</th><th>host</th><th>path</th><th>status</th><th>size</th></tr></thead>
-                <tbody id="reqBody"></tbody>
-              </table>
-              <div class="empty" id="reqEmpty" style="display:none">
-                ما فيه طلبات لسا — سجّل دخولك وثبّت التطبيق وشغّل بث
-              </div>
-            </div>
-
-            <div class="panel" id="crashPanel" style="display:none">
-              <pre id="crashText">جاري التحميل...</pre>
-            </div>
-
-          <script>
-            function toggleFull(){
-              document.getElementById('screenWrap').classList.toggle('full');
-            }
-            function showTab(name){
-              document.getElementById('reqPanel').style.display = name==='req' ? 'block':'none';
-              document.getElementById('crashPanel').style.display = name==='crash' ? 'block':'none';
-              document.getElementById('tabReqBtn').classList.toggle('active', name==='req');
-              document.getElementById('tabCrashBtn').classList.toggle('active', name==='crash');
-            }
-            function statusClass(s){
-              if(s>=200 && s<300) return 'status-ok';
-              if(s>=400) return 'status-err';
-              if(s===0) return 'status-err';
-              return 'status-warn';
-            }
-            function esc(s){
-              return (s+'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-            }
-            function toggleUrl(el){ el.classList.toggle('open'); }
-
-            async function refresh(){
-              try{
-                const r = await fetch('/data');
-                const d = await r.json();
-                const body = document.getElementById('reqBody');
-                const empty = document.getElementById('reqEmpty');
-                if(!d.requests || d.requests.length===0){
-                  body.innerHTML = '';
-                  empty.style.display = 'block';
-                } else {
-                  empty.style.display = 'none';
-                  body.innerHTML = d.requests.map(function(it){
-                    var path = it.url.replace(/^https?:\/\/[^\/]+/, '') || '/';
-                    return '<tr>'
-                      + '<td class="method">'+esc(it.method)+'</td>'
-                      + '<td class="host">'+esc(it.host)+'</td>'
-                      + '<td class="url-cell" onclick="toggleUrl(this)">'+esc(path)+'</td>'
-                      + '<td class="'+statusClass(it.status)+'">'+(it.status||'-')+'</td>'
-                      + '<td>'+esc(it.sizeHuman)+'</td>'
-                      + '</tr>';
-                  }).join('');
-                }
-                var crashEl = document.getElementById('crashText');
-                var crashRaw = esc(d.crash || '(ما فيه أعطال لين الحين)');
-                crashRaw = crashRaw.replace(/(FATAL[^\n]*|SIGILL[^\n]*|SIGSEGV[^\n]*|Fatal signal[^\n]*|\[\+\][^\n]*|\[\*\][^\n]*)/g,
-                  '<span class="fatal">$1</span>');
-                crashEl.innerHTML = crashRaw;
-              }catch(e){}
-              setTimeout(refresh, 3000);
-            }
-            window.onload = refresh;
-          </script>
-          </body>
-          </html>
-          HTMLEOF
+          cp "$GITHUB_WORKSPACE/index.html" /tmp/index.html
+          echo "----- index.html loaded from repo, first 5 lines: -----"
+          head -5 /tmp/index.html
 
           cat << 'PYEOF' > /tmp/server.py
           import subprocess, http.server, socketserver, json
@@ -543,6 +405,12 @@ jobs:
           with open("/tmp/index.html", "rb") as f:
               INDEX_HTML = f.read()
 
+          KEY_MAP = {
+              "BACK": "KEYCODE_BACK",
+              "HOME": "KEYCODE_HOME",
+              "APP_SWITCH": "KEYCODE_APP_SWITCH",
+          }
+
           class Handler(http.server.BaseHTTPRequestHandler):
               def do_GET(self):
                   if self.path == "/data":
@@ -554,6 +422,32 @@ jobs:
                       self.send_header("Content-type", "application/json; charset=utf-8")
                       self.end_headers()
                       self.wfile.write(payload.encode())
+                  elif self.path.startswith("/control"):
+                      key = self.path.split("key=")[-1] if "key=" in self.path else ""
+                      android_key = KEY_MAP.get(key)
+                      if android_key:
+                          try:
+                              subprocess.run(["adb", "shell", "input", "keyevent", android_key],
+                                             capture_output=True, timeout=10)
+                          except Exception:
+                              pass
+                      self.send_response(200)
+                      self.send_header("Content-type", "text/plain; charset=utf-8")
+                      self.end_headers()
+                      self.wfile.write(b"ok")
+                  elif self.path.startswith("/launch-playstore"):
+                      try:
+                          subprocess.run(
+                              ["adb", "shell", "monkey", "-p", "com.android.vending",
+                               "-c", "android.intent.category.LAUNCHER", "1"],
+                              capture_output=True, timeout=10,
+                          )
+                      except Exception:
+                          pass
+                      self.send_response(200)
+                      self.send_header("Content-type", "text/plain; charset=utf-8")
+                      self.end_headers()
+                      self.wfile.write(b"ok")
                   else:
                       self.send_response(200)
                       self.send_header("Content-type", "text/html; charset=utf-8")
