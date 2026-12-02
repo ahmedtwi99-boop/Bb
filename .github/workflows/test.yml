@@ -339,6 +339,7 @@ jobs:
       - name: Build page server
         run: |
           cp "$GITHUB_WORKSPACE/index.html" /tmp/index.html
+          sudo cp "$GITHUB_WORKSPACE/vnc.html" /usr/share/novnc/vnc.html
           echo "----- index.html loaded from repo, first 5 lines: -----"
           head -5 /tmp/index.html
 
@@ -439,17 +440,18 @@ jobs:
                       self.wfile.write(b"ok")
                   elif self.path.startswith("/launch-playstore"):
                       try:
-                          subprocess.run(
+                          out = subprocess.run(
                               ["adb", "shell", "monkey", "-p", "com.android.vending",
                                "-c", "android.intent.category.LAUNCHER", "1"],
-                              capture_output=True, timeout=10,
+                              capture_output=True, text=True, timeout=10,
                           )
-                      except Exception:
-                          pass
+                          msg = (out.stdout + out.stderr).strip() or "لا يوجد رد"
+                      except Exception as e:
+                          msg = str(e)
                       self.send_response(200)
                       self.send_header("Content-type", "text/plain; charset=utf-8")
                       self.end_headers()
-                      self.wfile.write(b"ok")
+                      self.wfile.write(msg.encode())
                   else:
                       self.send_response(200)
                       self.send_header("Content-type", "text/html; charset=utf-8")
