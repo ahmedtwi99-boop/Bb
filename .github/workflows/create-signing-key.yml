@@ -1,0 +1,31 @@
+# يشتغل مرة وحدة فقط: يولّد مفتاح توقيع ثابت للتطبيق على جهاز GitHub (ما يمر بأي مكان ثاني)،
+# ويعرضه بصفحة ملخص الـ run. تنسخه وتحطه Secret باسم ZONE_KEYSTORE_B64، وبعدها تحذف الـ run.
+name: Create signing key
+
+on:
+  workflow_dispatch:
+
+jobs:
+  key:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: إنشاء مفتاح التوقيع
+        run: |
+          keytool -genkeypair -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 36500 \
+            -keystore zone.jks -storepass android -keypass android \
+            -dname "CN=ZONE Player, O=ZONE, C=SA"
+          {
+            echo "## مفتاح التوقيع"
+            echo "انسخ النص التالي كامل وخزّنه Secret باسم: ZONE_KEYSTORE_B64"
+            echo "بعدها احذف هذا الـ run من صفحة Actions (قائمة النقاط الثلاث ثم Delete workflow run)."
+            echo
+            echo '```'
+            base64 -w0 zone.jks
+            echo
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

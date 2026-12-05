@@ -1,0 +1,77 @@
+# يبني APK مشغّل ZONE Player.
+# التشغيل: GitHub → Actions → "Build Player APK" → Run workflow
+# (اختياري) رابط الواجهة البعيدة: تتحدّث بدون APK جديد. اتركه فاضي لاستخدام الواجهة المدمجة.
+name: Build Player APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      ui_url:
+        description: "رابط الواجهة البعيدة (https فقط) أو اتركه فاضي"
+        required: false
+        default: ""
+      trusted_hosts:
+        description: "نطاقات إضافية موثوقة للجسر، مفصولة بفاصلة (اختياري)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      UI_URL: ${{ inputs.ui_url }}
+      TRUSTED_HOSTS: ${{ inputs.trusted_hosts }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: تحقق من المدخلات
+        run: |
+          if [ -n "$UI_URL" ] && ! echo "$UI_URL" | grep -Eq '^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/%-]*)?$'; then
+            echo "::error::رابط الواجهة لازم يبدأ بـ https:// وبدون مسافات أو علامات استفهام"; exit 1
+          fi
+          if [ -n "$TRUSTED_HOSTS" ] && ! echo "$TRUSTED_HOSTS" | grep -Eq '^[A-Za-z0-9.,-]+$'; then
+            echo "::error::النطاقات الموثوقة: أسماء مفصولة بفاصلة فقط"; exit 1
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      # نفس مفتاح التوقيع كل مرة: كل نسخة جديدة تتثبّت فوق القديمة بدون حذف
+      - name: تثبيت مفتاح التوقيع
+        env:
+          KEYSTORE_B64: ${{ secrets.ZONE_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::ما فيه مفتاح توقيع. شغّل Create signing key أول، وخزّنه Secret باسم ZONE_KEYSTORE_B64"; exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/zone.jks"
+          echo "ZONE_KEYSTORE=$RUNNER_TEMP/zone.jks" >> "$GITHUB_ENV"
+
+      - name: بناء الـ APK
+        run: |
+          gradle :app:assembleRelease --no-daemon --stacktrace \
+            -PVERSION_CODE=${{ github.run_number }} \
+            -PVERSION_NAME=1.0.${{ github.run_number }} \
+            -PUI_URL="$UI_URL" \
+            -PTRUSTED_HOSTS="$TRUSTED_HOSTS"
+
+      - name: تجهيز الملف والتحقق من التوقيع
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk ZONE-Player.apk
+          AS=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$AS" verify --print-certs ZONE-Player.apk | head -3
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZONE-Player
+          path: ZONE-Player.apk
+          if-no-files-found: error
