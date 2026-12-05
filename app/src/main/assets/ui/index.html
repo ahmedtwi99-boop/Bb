@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ZONE Player</title>
+<style>
+:root{--bg:#0c0f11;--pn:#14191d;--fld:#0f1316;--ln:#273036;--tx:#e8edf0;--mu:#8a959c;--ac:#ff9520;--ok:#3ecf8e;--bad:#ff5d5d;--r:10px}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:transparent;color:var(--tx);
+  font:15px/1.55 system-ui,"Noto Sans Arabic","Segoe UI",Tahoma,sans-serif;-webkit-tap-highlight-color:transparent}
+body.idle{background:var(--bg)}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:#1d242a;border:1px solid var(--ln);border-radius:var(--r);padding:8px 14px;cursor:pointer;min-height:40px}
+button.pri{background:var(--ac);border-color:var(--ac);color:#1a1100;font-weight:700}
+button.ghost{background:rgba(0,0,0,.45);border-color:rgba(255,255,255,.14)}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+input,select,textarea{width:100%;background:var(--fld);border:1px solid var(--ln);border-radius:8px;padding:8px 10px;direction:ltr;text-align:left}
+textarea{resize:vertical;min-height:64px}
+label{display:block;color:var(--mu);font-size:13px;margin:12px 0 4px}
+.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}
+.hide{display:none!important}
+
+/* شاشة التشغيل */
+#hud,#ctl{position:fixed;inset-inline:0;padding:12px 16px;transition:opacity .25s;z-index:5}
+#hud{top:0;background:linear-gradient(rgba(0,0,0,.72),transparent);display:flex;gap:14px;align-items:center;
+  padding-top:max(12px,env(safe-area-inset-top))}
+#ctl{bottom:0;background:linear-gradient(transparent,rgba(0,0,0,.78));padding-bottom:max(12px,env(safe-area-inset-bottom))}
+body.calm #hud,body.calm #ctl{opacity:0;pointer-events:none}
+#dot{width:10px;height:10px;border-radius:50%;background:var(--mu);flex:none}
+#dot.ready{background:var(--ok)}#dot.buffering,#dot.loading,#dot.retrying{background:var(--ac)}#dot.error{background:var(--bad)}
+#stat{font-size:13px;color:#cfd6da;direction:ltr;unicode-bidi:plaintext;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#seekrow{display:flex;align-items:center;gap:10px;direction:ltr;font-variant-numeric:tabular-nums;font-size:13px}
+#seek{flex:1;accent-color:var(--ac);height:28px}
+#btns{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;justify-content:center}
+#idlebox{position:fixed;inset:0;display:grid;place-items:center;text-align:center;padding:24px}
+#idlebox h1{font-size:22px;margin:0 0 6px}#idlebox p{color:var(--mu);margin:0 0 16px}
+#err{position:fixed;inset-inline:16px;top:64px;z-index:6;background:rgba(40,12,12,.94);border:1px solid var(--bad);
+  border-radius:var(--r);padding:12px 14px}
+#err b{display:block;margin-bottom:4px}#err small{color:#ffb4b4;direction:ltr;display:block;unicode-bidi:plaintext;word-break:break-all}
+
+/* اللوحة */
+#panel{position:fixed;top:0;bottom:0;inset-inline-end:0;width:min(460px,100%);background:var(--pn);z-index:10;
+  border-inline-start:1px solid var(--ln);display:flex;flex-direction:column;
+  padding-top:env(safe-area-inset-top)}
+#tabs{display:flex;border-bottom:1px solid var(--ln)}
+#tabs button{flex:1;border:0;border-radius:0;background:none;border-bottom:2px solid transparent;min-height:46px}
+#tabs button.on{border-bottom-color:var(--ac);color:var(--ac);font-weight:700}
+.pane{flex:1;overflow-y:auto;padding:4px 16px 24px}
+.pane h3{font-size:14px;margin:18px 0 4px}
+details{border:1px solid var(--ln);border-radius:var(--r);margin-top:12px;padding:2px 12px}
+summary{cursor:pointer;padding:10px 0;color:var(--mu)}
+.chk{display:flex;align-items:center;gap:8px;margin:8px 0;color:var(--tx);font-size:14px}.chk input{width:auto}
+pre{background:var(--fld);border:1px solid var(--ln);border-radius:8px;padding:10px;margin:8px 0;white-space:pre-wrap;word-break:break-all;
+  font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;direction:ltr;text-align:left;max-height:46vh;overflow:auto}
+.good{color:var(--ok)}.warn{color:var(--ac)}.bad{color:var(--bad)}
+.saved{display:flex;gap:8px;margin-top:6px}.saved button:first-child{flex:1;text-align:start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:ltr}
+#toast{position:fixed;inset-inline:0;bottom:90px;margin:auto;width:max-content;max-width:90%;background:#000c;border:1px solid var(--ln);
+  padding:8px 14px;border-radius:var(--r);z-index:20}
+@media (prefers-reduced-motion:reduce){#hud,#ctl{transition:none}}
+</style>
+</head>
+<body class="idle">
+
+<div id="idlebox">
+  <div>
+    <h1>ZONE Player</h1>
+    <p id="idlemsg">مشغّل أصلي يرسل أي هيدرز للمصدر مباشرة من الجهاز.</p>
+    <button class="pri" id="openPanel">إعداد التشغيل</button>
+  </div>
+</div>
+
+<div id="hud" class="hide">
+  <span id="dot"></span><span id="stat">—</span>
+</div>
+
+<div id="err" class="hide"><b id="errT"></b><span id="errH"></span><small id="errD"></small></div>
+
+<div id="ctl" class="hide">
+  <div id="seekrow"><span id="tPos">0:00</span><input id="seek" type="range" min="0" max="1000" value="0"><span id="tDur">0:00</span></div>
+  <div id="btns">
+    <button class="ghost" id="bBack" aria-label="رجوع ١٠ ثوانٍ">−١٠</button>
+    <button class="ghost pri" id="bPlay" aria-label="تشغيل أو إيقاف">▶</button>
+    <button class="ghost" id="bFwd" aria-label="تقديم ١٠ ثوانٍ">+١٠</button>
+    <button class="ghost hide" id="bLive">مباشر</button>
+    <select id="selV" class="ghost" style="width:auto" aria-label="الجودة"></select>
+    <select id="selA" class="ghost" style="width:auto" aria-label="الصوت"></select>
+    <select id="selT" class="ghost" style="width:auto" aria-label="الترجمة"></select>
+    <button class="ghost" id="bFit">ملاءمة</button>
+    <button class="ghost" id="bPanel">اللوحة</button>
+  </div>
+</div>
+
+<aside id="panel" class="hide">
+  <div id="tabs">
+    <button data-tab="play" class="on">تشغيل</button>
+    <button data-tab="diag">تشخيص</button>
+    <button data-tab="set">إعدادات</button>
+  </div>
+
+  <section class="pane" id="p-play">
+    <label for="f_url">رابط البث</label>
+    <textarea id="f_url" rows="3" placeholder="https://..."></textarea>
+    <div class="row">
+      <div><label for="f_type">النوع</label>
+        <select id="f_type"><option value="auto">تلقائي</option><option value="hls">HLS</option><option value="dash">DASH</option>
+        <option value="ts">TS خام</option><option value="mp4">MP4 / ملف</option><option value="ss">Smooth</option></select></div>
+      <div><label for="f_pre">User-Agent جاهز</label>
+        <select id="f_pre"><option value="">— اختر —</option><option>okhttp</option><option>vlc</option><option>mx</option>
+        <option>tivimate</option><option>smarters</option><option>kodi</option><option>chrome</option></select></div>
+    </div>
+    <label for="f_ref">Referer</label><input id="f_ref" autocomplete="off" spellcheck="false">
+    <label for="f_org">Origin</label><input id="f_org" autocomplete="off" spellcheck="false">
+    <label for="f_ua">User-Agent</label><input id="f_ua" autocomplete="off" spellcheck="false">
+    <label for="f_hd">هيدرز إضافية (سطر لكل هيدر: Name: value)</label>
+    <textarea id="f_hd" rows="3" spellcheck="false" placeholder="Cookie: a=b&#10;Authorization: Bearer ..."></textarea>
+
+    <details><summary>DRM</summary>
+      <label for="d_type">النوع</label>
+      <select id="d_type"><option value="none">بدون</option><option value="clearkey">ClearKey</option><option value="widevine">Widevine</option><option value="playready">PlayReady</option></select>
+      <label for="d_key">مفاتيح ClearKey (kid:key بالهكس، وعدة أزواج بفاصلة)</label><input id="d_key" spellcheck="false">
+      <label for="d_lic">رابط الترخيص (Widevine / PlayReady)</label><input id="d_lic" spellcheck="false">
+      <label for="d_lh">هيدرز الترخيص (JSON)</label><textarea id="d_lh" rows="2" spellcheck="false" placeholder='{"X-Token":"..."}'></textarea>
+    </details>
+
+    <details><summary>خيارات الشبكة والمخزّن</summary>
+      <label class="chk"><input type="checkbox" id="o_ck" checked> حفظ الكوكيز بين الطلبات</label>
+      <label class="chk"><input type="checkbox" id="o_tls"> قبول شهادات TLS غير الموثوقة</label>
+      <label class="chk"><input type="checkbox" id="o_v4"> IPv4 فقط</label>
+      <label class="chk"><input type="checkbox" id="o_h1"> HTTP/1.1 فقط</label>
+      <label class="chk"><input type="checkbox" id="o_vb"> سجل كل الطلبات (مفصّل)</label>
+      <div class="row">
+        <div><label for="o_rt">إعادة المحاولة</label><input id="o_rt" type="number" min="0" max="20" value="3"></div>
+        <div><label for="o_mh">أقصى ارتفاع للجودة</label><input id="o_mh" type="number" min="0" value="0"></div>
+      </div>
+    </details>
+
+    <div class="row" style="margin-top:16px">
+      <button class="pri" id="bGo">تشغيل</button>
+      <button id="bProbe">فحص الرابط</button>
+      <button id="bSave">حفظ</button>
+    </div>
+    <h3 id="savedH" class="hide">المحفوظات</h3>
+    <div id="saved"></div>
+  </section>
+
+  <section class="pane hide" id="p-diag">
+    <h3>نتيجة الفحص</h3>
+    <pre id="probeOut">اضغط «فحص الرابط» في تبويب التشغيل.</pre>
+    <h3>السجل</h3>
+    <div class="row"><button id="bCopyLog">نسخ السجل</button><button id="bClrLog">مسح</button></div>
+    <pre id="logOut"></pre>
+  </section>
+
+  <section class="pane hide" id="p-set">
+    <h3>رابط الواجهة (يتحدّث بدون تحميل APK جديد)</h3>
+    <input id="s_ui" placeholder="https://yourapp.vercel.app/player-ui/" spellcheck="false">
+    <div class="row" style="margin-top:8px"><button class="pri" id="bUiSave">حفظ وإعادة تحميل</button><button id="bUiBundled">الواجهة المدمجة</button></div>
+    <label class="chk"><input type="checkbox" id="s_bg" checked> إيقاف مؤقت عند الخروج من التطبيق</label>
+    <label class="chk"><input type="checkbox" id="s_tx"> وضع TextureView (إذا ظهر الفيديو أسود)</label>
+    <div class="row"><button id="bPip">صورة داخل صورة</button><button id="bRot">تدوير الشاشة</button></div>
+    <h3>معلومات</h3>
+    <pre id="infoOut"></pre>
+  </section>
+</aside>
+
+<div id="toast" class="hide"></div>
+
+<script src="zone-bridge.js"></script>
+<script>
+(function () {
+  'use strict';
+  var $ = function (s) { return document.querySelector(s); };
+  var V = function (id) { return ($('#' + id).value || '').trim(); };
+  var C = function (id) { return $('#' + id).checked; };
+  var S = { state: 'idle', playing: false, live: false, dur: 0, pos: 0, seeking: false };
+  var calmT = 0, panelOpen = false, fitModes = ['fit', 'fill', 'zoom'], fitNames = ['ملاءمة', 'تعبئة', 'تكبير'], fitI = 0;
+
+  var UA = {
+    okhttp: 'okhttp/4.9.0', vlc: 'VLC/3.0.20 LibVLC/3.0.20',
+    mx: 'MXPlayer/1.47.5 (Linux; Android 13) ExoPlayerLib/2.18.1',
+    tivimate: 'TiviMate/4.7.0 (Linux;Android 11) ExoPlayerLib/2.18.1',
+    smarters: 'IPTVSmartersPro/1.0 (Linux;Android 12) ExoPlayerLib/2.16.1',
+    kodi: 'Kodi/20.2 (Linux; Android 12) Android/12 App_Bitness/64 Version/20.2-(20.2.0)',
+    chrome: 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36'
+  };
+
+  function toast(m) { var t = $('#toast'); t.textContent = m; t.classList.remove('hide'); clearTimeout(toast.t); toast.t = setTimeout(function () { t.classList.add('hide'); }, 2200); }
+  function mmss(ms) { ms = Math.max(0, ms | 0); var s = (ms / 1000) | 0, h = (s / 3600) | 0, m = ((s % 3600) / 60) | 0; s = s % 60; return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (s < 10 ? '0' : '') + s; }
+  function kbps(b) { return b > 1e6 ? (b / 1e6).toFixed(1) + ' Mbps' : Math.round(b / 1e3) + ' kbps'; }
+
+  /* ---------- نموذج التشغيل ---------- */
+  function cfg() {
+    var c = {
+      url: V('f_url'), type: V('f_type'), referer: V('f_ref'), origin: V('f_org'), userAgent: V('f_ua'),
+      headers: Zone.headersFromText($('#f_hd').value),
+      options: { cookies: C('o_ck'), insecureTls: C('o_tls'), ipv4Only: C('o_v4'), http11: C('o_h1'), verbose: C('o_vb'),
+        maxRetries: +V('o_rt') || 0, maxHeight: +V('o_mh') || 0 }
+    };
+    var dt = V('d_type');
+    if (dt !== 'none') {
+      var lh = {}; try { lh = JSON.parse(V('d_lh') || '{}'); } catch (e) { toast('هيدرز الترخيص ليست JSON صالح'); }
+      c.drm = { type: dt, key: V('d_key'), licenseUrl: V('d_lic'), licenseHeaders: lh };
+    }
+    return c;
+  }
+  var FIELDS = ['f_url', 'f_type', 'f_ref', 'f_org', 'f_ua', 'f_hd', 'd_type', 'd_key', 'd_lic', 'd_lh', 'o_rt', 'o_mh'];
+  var CHECKS = ['o_ck', 'o_tls', 'o_v4', 'o_h1', 'o_vb'];
+  function formState() { var o = {}; FIELDS.forEach(function (i) { o[i] = $('#' + i).value; }); CHECKS.forEach(function (i) { o[i] = C(i); }); return o; }
+  function fill(o) { FIELDS.forEach(function (i) { if (o[i] != null) $('#' + i).value = o[i]; }); CHECKS.forEach(function (i) { if (o[i] != null) $('#' + i).checked = !!o[i]; }); }
+  function store(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  function load(k, d) { try { var s = localStorage.getItem(k); return s ? JSON.parse(s) : d; } catch (e) { return d; } }
+
+  function renderSaved() {
+    var list = load('zp_saved', []), box = $('#saved');
+    box.innerHTML = ''; $('#savedH').classList.toggle('hide', !list.length);
+    list.forEach(function (it, i) {
+      var d = document.createElement('div'); d.className = 'saved';
+      var b = document.createElement('button'); b.textContent = it.name; b.onclick = function () { fill(it.form); toast('تم تحميل الإعداد'); };
+      var x = document.createElement('button'); x.textContent = 'حذف'; x.onclick = function () { list.splice(i, 1); store('zp_saved', list); renderSaved(); };
+      d.appendChild(b); d.appendChild(x); box.appendChild(d);
+    });
+  }
+
+  function go() {
+    var c = cfg();
+    if (!c.url) { toast('أدخل رابط البث'); return; }
+    store('zp_form', formState());
+    $('#err').classList.add('hide');
+    if (Zone.load(c)) { setPanel(false); }
+  }
+
+  /* ---------- واجهة ---------- */
+  function setPanel(on) { panelOpen = on; $('#panel').classList.toggle('hide', !on); wake(); }
+  function wake() {
+    document.body.classList.remove('calm'); clearTimeout(calmT);
+    if (!panelOpen && S.playing) calmT = setTimeout(function () { document.body.classList.add('calm'); }, 4500);
+  }
+  function showTab(n) {
+    document.querySelectorAll('#tabs button').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === n); });
+    ['play', 'diag', 'set'].forEach(function (t) { $('#p-' + t).classList.toggle('hide', t !== n); });
+    if (n === 'diag') renderLogs();
+    if (n === 'set') renderInfo();
+  }
+  function renderInfo() { var i = Zone.info(); $('#infoOut').textContent = JSON.stringify(i, null, 2); $('#s_ui').value = i.uiUrl || ''; $('#s_bg').checked = !!i.pauseInBackground; $('#s_tx').checked = !!i.texture; }
+  function renderLogs() { var l = Zone.logs(); var p = $('#logOut'); p.textContent = l.join('\n'); p.scrollTop = p.scrollHeight; }
+
+  var STATE_AR = { idle: 'جاهز', loading: 'جارٍ التحميل', buffering: 'تخزين مؤقت', ready: 'يعمل', ended: 'انتهى', retrying: 'إعادة المحاولة', error: 'فشل' };
+  function paintState() {
+    var idle = S.state === 'idle';
+    document.body.classList.toggle('idle', idle || S.state === 'error' && !S.hasVideo);
+    $('#idlebox').classList.toggle('hide', !idle);
+    $('#hud').classList.toggle('hide', idle); $('#ctl').classList.toggle('hide', idle);
+    $('#dot').className = S.state;
+    $('#bPlay').textContent = S.playing ? '❚❚' : '▶';
+    $('#bLive').classList.toggle('hide', !S.live);
+    wake();
+  }
+
+  function hint(e) {
+    var s = e.status | 0, c = e.code | 0;
+    if (s === 401 || s === 403) return 'المصدر رفض الطلب. راجع Referer وOrigin وUser-Agent، أو أن الرابط مربوط بـIP أو منتهي.';
+    if (s === 404 || s === 410) return 'الرابط غير موجود أو انتهت صلاحيته.';
+    if (s === 429) return 'المصدر يحدّ الطلبات. انتظر قليلاً ثم أعد المحاولة.';
+    if (s >= 500) return 'خطأ من سيرفر المصدر.';
+    if (c === 2001) return 'تعذّر الاتصال بالمصدر. تأكد من الرابط والإنترنت، أو جرّب «IPv4 فقط».';
+    if (c === 2002) return 'انتهت مهلة الاتصال بالمصدر.';
+    if (c === 2000 && /SSL|Trust|Certificate/i.test((e.chain || []).join(' '))) return 'مشكلة شهادة TLS. جرّب «قبول شهادات TLS غير الموثوقة».';
+    if (c >= 3001 && c <= 3004) return 'صيغة البث غير مفهومة. حدّد النوع يدوياً بدل «تلقائي».';
+    if (c >= 4000 && c < 5000) return 'الجهاز ما يقدر يفك ترميز هذا البث.';
+    if (c >= 6000 && c < 7000) return 'مشكلة DRM: راجع المفتاح أو رابط الترخيص وهيدرزه.';
+    if (e.name === 'CONFIG') return e.msg;
+    return 'افتح تبويب التشخيص لقراءة السجل.';
+  }
+  function showErr(e) {
+    $('#errT').textContent = e.status ? 'فشل التشغيل — HTTP ' + e.status : 'فشل التشغيل';
+    $('#errH').textContent = hint(e);
+    $('#errD').textContent = (e.name || '') + (e.code ? ' (' + e.code + ')' : '') + (e.url ? '\n' + e.url : '');
+    $('#err').classList.remove('hide');
+  }
+
+  function fillSel(sel, items, autoLabel, offLabel) {
+    var cur = '';
+    var h = '';
+    if (autoLabel) h += '<option value="auto">' + autoLabel + '</option>';
+    if (offLabel) h += '<option value="off">' + offLabel + '</option>';
+    items.forEach(function (t) { h += '<option value="' + t.id + '"' + (t.ok ? '' : ' disabled') + '>' + t.label.replace(/</g, '&lt;') + '</option>'; });
+    sel.innerHTML = h;
+    var s = items.filter(function (t) { return t.sel; })[0];
+    sel.value = s ? s.id : (autoLabel ? 'auto' : (offLabel ? 'off' : ''));
+    sel.classList.toggle('hide', items.length < (autoLabel ? 2 : 1));
+  }
+
+  /* ---------- أحداث المشغّل ---------- */
+  Zone.on('state', function (e) {
+    S.state = e.state; S.playing = !!e.playing;
+    if (e.state === 'loading') { S.hasVideo = false; $('#err').classList.add('hide'); }
+    paintState();
+  });
+  Zone.on('time', function (e) {
+    S.live = !!e.live; S.dur = e.dur; S.playing = !!e.playing; S.hasVideo = e.w > 0;
+    if (!S.seeking) {
+      $('#seek').value = e.dur > 0 ? Math.round(e.pos / e.dur * 1000) : 0;
+      $('#tPos').textContent = mmss(e.pos);
+    }
+    $('#tDur').textContent = e.dur > 0 ? mmss(e.dur) : (e.live ? 'LIVE' : '—');
+    $('#seek').disabled = !(e.dur > 0);
+    var bits = [STATE_AR[S.state] || S.state];
+    if (e.h) bits.push(e.w + '×' + e.h);
+    if (e.vbr) bits.push(kbps(e.vbr));
+    if (e.bw) bits.push('شبكة ' + kbps(e.bw));
+    if (e.dropped) bits.push('فاقد ' + e.dropped);
+    $('#stat').textContent = bits.join('  ·  ');
+    $('#bLive').classList.toggle('hide', !e.live);
+    $('#bPlay').textContent = e.playing ? '❚❚' : '▶';
+    if (e.h) document.body.classList.remove('idle');
+  });
+  Zone.on('error', function (e) { showErr(e); paintState(); });
+  Zone.on('tracks', function (e) {
+    fillSel($('#selV'), e.video || [], 'جودة تلقائية', null);
+    fillSel($('#selA'), e.audio || [], null, null);
+    fillSel($('#selT'), e.text || [], null, 'بدون ترجمة');
+  });
+  Zone.on('log', function (e) { if (!$('#p-diag').classList.contains('hide')) { var p = $('#logOut'); p.textContent += (p.textContent ? '\n' : '') + e.line; p.scrollTop = p.scrollHeight; } });
+  Zone.on('probe', function (e) {
+    var r = e.result || {}, t = [];
+    if (r.error) t.push('✗ ' + r.error); else {
+      t.push((r.status < 400 ? '✓ ' : '✗ ') + 'HTTP ' + r.status + ' ' + (r.message || '') + '   (' + r.protocol + ', ' + r.ms + 'ms)');
+      t.push('النوع المكتشف: ' + r.kind + '   ·   ' + r.bytes + ' بايت');
+      if (r.finalUrl) t.push('الرابط النهائي: ' + r.finalUrl);
+      t.push('\n— الهيدرز المرسلة —'); Object.keys(r.sentHeaders || {}).forEach(function (k) { t.push(k + ': ' + r.sentHeaders[k]); });
+      t.push('\n— رد المصدر —'); Object.keys(r.headers || {}).forEach(function (k) { t.push(k + ': ' + r.headers[k]); });
+      if (r.snippet) t.push('\n— بداية المحتوى —\n' + r.snippet);
+      if (r.status >= 400) t.push('\n' + hint({ status: r.status }));
+    }
+    $('#probeOut').textContent = t.join('\n'); showTab('diag'); setPanel(true);
+  });
+  Zone.on('pip', function (e) { document.body.classList.toggle('calm', !!e.on); });
+  Zone.on('intent', function (e) { applyLaunch(e.url); });
+
+  function applyLaunch(u) {
+    // zoneplayer://play?url=...&ref=...&origin=...&ua=...&type=...&key=...
+    if (!u) return;
+    try {
+      var q = new URL(u.replace(/^zoneplayer:\/\//, 'https://x/')).searchParams;
+      if (!q.get('url')) return;
+      $('#f_url').value = q.get('url'); $('#f_ref').value = q.get('ref') || ''; $('#f_org').value = q.get('origin') || '';
+      $('#f_ua').value = q.get('ua') || ''; $('#f_type').value = q.get('type') || 'auto'; $('#d_key').value = q.get('key') || '';
+      $('#d_type').value = q.get('key') ? 'clearkey' : 'none';
+      go();
+    } catch (e) { toast('رابط فتح غير صالح'); }
+  }
+
+  /* ---------- ربط الأزرار ---------- */
+  $('#openPanel').onclick = function () { setPanel(true); };
+  $('#bPanel').onclick = function () { setPanel(!panelOpen); };
+  $('#bGo').onclick = go;
+  $('#bProbe').onclick = function () { var c = cfg(); if (!c.url) { toast('أدخل رابط البث'); return; } $('#probeOut').textContent = 'جارٍ الفحص…'; Zone.probe(c); toast('جارٍ فحص الرابط'); };
+  $('#bSave').onclick = function () {
+    var f = formState(); if (!f.f_url) { toast('أدخل رابط البث أولاً'); return; }
+    var name = f.f_url.replace(/^https?:\/\//, '').slice(0, 60), list = load('zp_saved', []);
+    list.unshift({ name: name, form: f }); store('zp_saved', list.slice(0, 20)); renderSaved(); toast('تم الحفظ');
+  };
+  $('#f_pre').onchange = function () { if (UA[this.value]) $('#f_ua').value = UA[this.value]; };
+  document.querySelectorAll('#tabs button').forEach(function (b) { b.onclick = function () { showTab(b.dataset.tab); }; });
+  $('#bPlay').onclick = function () { Zone.toggle(); };
+  $('#bBack').onclick = function () { Zone.seekBy(-10000); };
+  $('#bFwd').onclick = function () { Zone.seekBy(10000); };
+  $('#bLive').onclick = function () { Zone.goLive(); };
+  $('#bFit').onclick = function () { fitI = (fitI + 1) % 3; Zone.setResize(fitModes[fitI]); this.textContent = fitNames[fitI]; };
+  $('#selV').onchange = function () { Zone.selectTrack('video', this.value); };
+  $('#selA').onchange = function () { Zone.selectTrack('audio', this.value); };
+  $('#selT').onchange = function () { Zone.selectTrack('text', this.value); };
+  var sk = $('#seek');
+  sk.oninput = function () { S.seeking = true; $('#tPos').textContent = mmss(S.dur * sk.value / 1000); };
+  sk.onchange = function () { Zone.seekTo(S.dur * sk.value / 1000); S.seeking = false; };
+  $('#bCopyLog').onclick = function () { Zone.copy(Zone.logs().join('\n')); };
+  $('#bClrLog').onclick = function () { Zone.clearLogs(); $('#logOut').textContent = ''; };
+  $('#bUiSave').onclick = function () {
+    var u = V('s_ui');
+    if (u && u.indexOf('https://') !== 0) { toast('الرابط لازم يبدأ بـ https://'); return; }
+    Zone.setUiUrl(u); toast(u ? 'جارٍ تحميل الواجهة الجديدة' : 'تم اعتماد الواجهة المدمجة'); setTimeout(Zone.reloadUi, 400);
+  };
+  $('#bUiBundled').onclick = function () { Zone.setUiUrl(''); Zone.useBundledUi(); };
+  $('#s_bg').onchange = function () { Zone.setPauseInBackground(this.checked); };
+  $('#s_tx').onchange = function () { Zone.setTexture(this.checked); };
+  $('#bPip').onclick = function () { Zone.pip(); };
+  var rot = 0; $('#bRot').onclick = function () { rot = (rot + 1) % 3; Zone.setOrientation(['landscape', 'portrait', 'auto'][rot]); toast(['أفقي', 'عمودي', 'تلقائي'][rot]); };
+  ['pointerdown', 'keydown', 'mousemove', 'touchstart'].forEach(function (ev) { document.addEventListener(ev, wake, { passive: true }); });
+
+  // زر رجوع الجهاز: يغلق اللوحة أول
+  window.onZoneBack = function () { if (panelOpen) { setPanel(false); return true; } return false; };
+
+  /* ---------- بدء ---------- */
+  if (!Zone.native) $('#idlemsg').textContent = 'هذه الصفحة تعمل داخل تطبيق ZONE Player فقط.';
+  var q = new URLSearchParams(location.search);
+  if (q.get('reason')) $('#idlemsg').textContent = 'تم تشغيل الواجهة المدمجة: ' + q.get('reason');
+  fill(load('zp_form', {})); renderSaved(); paintState();
+  Zone.ready();
+  var st = Zone.state(); if (st && st.state) { S.state = st.state; paintState(); }
+  setTimeout(function () { applyLaunch(Zone.launchUrl()); }, 250);
+})();
+</script>
+</body>
+</html>
