@@ -9,86 +9,99 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@500;800&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#0f1311;--bone:#e8e4d6;--dim:#8d9188;--red:#ff4d3d;--line:#2a2f2b}
-*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+:root{--bg:#0f1311;--bone:#e8e4d6;--dim:#8d9188;--red:#ff4d3d;--line:#2a2f2b;--glass:rgba(15,19,17,.62)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--bone);font-family:'Tajawal',system-ui,sans-serif;font-weight:500;overflow:hidden;touch-action:manipulation}
+button,input{font:inherit;color:inherit}
 .screen{position:fixed;inset:0;display:none;flex-direction:column;justify-content:center;gap:14px;padding:max(24px,env(safe-area-inset-top)) 24px max(24px,env(safe-area-inset-bottom));max-width:480px;margin:0 auto}
 .screen.on{display:flex}
-h1{font-weight:800;font-size:56px;margin:0;line-height:1}
-p{margin:0;color:var(--dim);line-height:1.6}
-button,input{font:inherit;color:inherit}
-.btn{border:2px solid var(--bone);background:var(--bone);color:var(--bg);font-weight:800;font-size:18px;padding:14px;border-radius:6px;cursor:pointer}
+h1{font-weight:800;font-size:64px;margin:0 0 10px;line-height:1}
+.btn{border:2px solid var(--bone);background:var(--bone);color:var(--bg);font-weight:800;font-size:18px;padding:15px;border-radius:6px;cursor:pointer}
 .btn.ghost{background:transparent;color:var(--bone)}
 .btn:active{transform:scale(.98)}
-input{background:transparent;border:2px solid var(--line);border-radius:6px;padding:14px;font-size:22px;text-align:center;letter-spacing:6px;text-transform:uppercase;font-weight:800}
+input{background:transparent;border:2px solid var(--line);border-radius:6px;padding:14px;font-size:22px;text-align:center;letter-spacing:6px;text-transform:uppercase;font-weight:800;-webkit-user-select:text;user-select:text;min-width:0}
 input:focus{outline:none;border-color:var(--bone)}
 .err{color:var(--red);min-height:1.4em}
-.code{font-size:64px;font-weight:800;letter-spacing:10px;text-align:center;direction:ltr;border:2px dashed var(--line);border-radius:6px;padding:14px 0}
 .row{display:flex;gap:10px}.row>*{flex:1}
-.hr{height:1px;background:var(--line);margin:6px 0}
+.score{font-size:28px;font-weight:800;color:var(--dim)}
 
 /* game */
-#game{max-width:none;padding:0;gap:0;direction:ltr}
-#cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
-.hud{position:absolute;left:0;right:0;padding:env(safe-area-inset-top) 16px 0;top:0;display:flex;flex-direction:column;gap:4px;margin-top:12px}
-.lbl{font-size:13px;font-weight:800;display:flex;justify-content:space-between;text-shadow:0 1px 3px #000}
+#game{max-width:none;margin:0;padding:0;gap:0;direction:ltr;justify-content:flex-start;background:#000}
+#cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000;transition:transform .25s}
+#cam.zoom{transform:scale(2)}
+#scope{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .2s;background:radial-gradient(circle at 50% 50%,transparent 0,transparent 27vmin,rgba(0,0,0,.92) 28.5vmin)}
+#scope.on{opacity:1}
+#top{position:absolute;top:calc(env(safe-area-inset-top) + 12px);left:50%;transform:translateX(-50%);width:min(86%,380px)}
+.lbl{font-size:13px;font-weight:800;display:flex;justify-content:space-between;text-shadow:0 1px 3px #000;margin-bottom:3px}
 .bar{height:10px;background:rgba(0,0,0,.55);border:1px solid var(--bone);border-radius:2px;overflow:hidden}
 .bar i{display:block;height:100%;width:100%;background:var(--bone);transition:width .2s}
 .bar.low i{background:var(--red)}
-#me{position:absolute;left:16px;bottom:calc(env(safe-area-inset-bottom) + 26px);width:42%}
-#cross{position:absolute;left:50%;top:50%;width:56px;height:56px;margin:-28px 0 0 -28px;pointer-events:none;transition:transform .1s}
-#cross::before,#cross::after{content:"";position:absolute;background:var(--bone);box-shadow:0 0 3px #000}
-#cross::before{left:50%;top:0;bottom:0;width:2px;margin-left:-1px;clip-path:polygon(0 0,100% 0,100% 36%,0 36%,0 64%,100% 64%,100% 100%,0 100%)}
-#cross::after{top:50%;left:0;right:0;height:2px;margin-top:-1px;clip-path:polygon(0 0,36% 0,36% 100%,0 100%,64% 0,100% 0,100% 100%,64% 100%)}
-#cross.lock{transform:scale(.8)}
-#cross.lock::before,#cross.lock::after{background:var(--red)}
-#fire{position:absolute;right:20px;bottom:calc(env(safe-area-inset-bottom) + 20px);width:92px;height:92px;border-radius:50%;border:3px solid var(--bone);background:rgba(15,19,17,.55);color:var(--bone);font-weight:800;font-size:18px;cursor:pointer}
+#roomBox{display:none;background:var(--glass);border:2px solid var(--bone);border-radius:6px;padding:8px 12px;direction:rtl}
+#roomBox .r1{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#roomTxt{font-size:26px;font-weight:800;letter-spacing:6px;direction:ltr}
+#roomSub{font-size:13px;color:var(--dim);margin-top:2px}
+#copy{background:var(--bone);color:var(--bg);border:0;border-radius:4px;padding:6px 12px;font-weight:800;cursor:pointer}
+#vs{display:none}
+#hint{position:absolute;left:50%;top:calc(env(safe-area-inset-top) + 96px);transform:translateX(-50%);font-size:14px;font-weight:800;text-shadow:0 1px 4px #000;white-space:nowrap}
+#tools{position:absolute;right:12px;top:calc(env(safe-area-inset-top) + 74px);display:flex;flex-direction:column;gap:8px}
+.mini{width:44px;height:36px;border-radius:6px;border:2px solid var(--bone);background:var(--glass);font-weight:800;font-size:12px;cursor:pointer}
+#cross{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px 0 0 -27px;pointer-events:none;transition:transform .1s}
+#cross::before,#cross::after{content:"";position:absolute;filter:drop-shadow(0 0 2px #000)}
+#cross::before{left:50%;top:0;bottom:0;width:2px;margin-left:-1px;background:linear-gradient(var(--bone) 0 36%,transparent 36% 64%,var(--bone) 64%)}
+#cross::after{top:50%;left:0;right:0;height:2px;margin-top:-1px;background:linear-gradient(90deg,var(--bone) 0 36%,transparent 36% 64%,var(--bone) 64%)}
+#cross.lock{transform:scale(.78)}
+#cross.lock::before{background:linear-gradient(var(--red) 0 36%,transparent 36% 64%,var(--red) 64%)}#cross.lock::after{background:linear-gradient(90deg,var(--red) 0 36%,transparent 36% 64%,var(--red) 64%)}
+#mark{position:absolute;left:50%;top:50%;transform:translate(-50%,-92px);font-size:24px;font-weight:800;color:var(--red);text-shadow:0 1px 4px #000;opacity:0;transition:opacity .5s}
+#mark.on{opacity:1;transition:none}
+#flash,#shotfx{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .35s;will-change:opacity}
+#flash{background:var(--red)}#shotfx{background:#fff}
+#flash.on{opacity:.55;transition:none}#shotfx.on{opacity:.16;transition:none}
+#weps{position:absolute;left:12px;bottom:calc(env(safe-area-inset-bottom) + 110px);display:flex;flex-direction:column;gap:8px}
+.chip{width:64px;height:40px;border-radius:6px;border:2px solid var(--bone);background:var(--glass);font-weight:800;font-size:14px;cursor:pointer}
+.chip.on{background:var(--bone);color:var(--bg)}
+#me{position:absolute;left:12px;bottom:calc(env(safe-area-inset-bottom) + 20px);width:44%}
+#ammo{font-size:30px;font-weight:800;text-shadow:0 1px 4px #000;margin-top:4px;line-height:1}
+#ammo small{font-size:15px;color:var(--bone);opacity:.7}
+#fire,#reload{position:absolute;border-radius:50%;border:3px solid var(--bone);background:var(--glass);font-weight:800;cursor:pointer;touch-action:none}
+#fire{right:18px;bottom:calc(env(safe-area-inset-bottom) + 22px);width:96px;height:96px;font-size:18px}
 #fire:active{background:var(--red);border-color:var(--red)}
-#flash{position:absolute;inset:0;pointer-events:none;opacity:0;background:var(--red);transition:opacity .35s}
-#flash.on{opacity:.55;transition:none}
-#shot{position:absolute;inset:0;pointer-events:none;opacity:0;background:#fff}
-#shot.on{opacity:.18;transition:none}
-#shot,#flash{will-change:opacity}
-#hint{position:absolute;left:50%;top:96px;transform:translateX(-50%);font-size:15px;font-weight:800;text-shadow:0 1px 4px #000;white-space:nowrap}
-#mark{position:absolute;left:50%;top:50%;transform:translate(-50%,-90px);font-size:22px;font-weight:800;color:var(--red);text-shadow:0 1px 4px #000;opacity:0}
-#mark.on{opacity:1;transition:none}#mark{transition:opacity .5s}
-#count{position:absolute;inset:0;display:none;align-items:center;justify-content:center;font-size:120px;font-weight:800;background:rgba(15,19,17,.6)}
-#end h1{font-size:48px}
+#reload{right:132px;bottom:calc(env(safe-area-inset-bottom) + 30px);width:60px;height:60px;font-size:13px}
+#count{position:absolute;inset:0;display:none;align-items:center;justify-content:center;font-size:130px;font-weight:800;background:rgba(15,19,17,.6)}
+#end{text-align:center}
+#end h1{margin:0}
 </style>
 </head>
 <body>
 
 <section id="home" class="screen on">
   <h1>ميدان</h1>
-  <p>لعبة حرب بالكاميرا. أنشئ غرفة وأعط الكود لصاحبك، أو ادخل بكوده.</p>
-  <div class="hr"></div>
   <button class="btn" id="create">إنشاء غرفة</button>
-  <div class="row"><input id="codeIn" maxlength="5" placeholder="الكود" autocomplete="off"><button class="btn ghost" id="join">دخول</button></div>
+  <div class="row"><input id="codeIn" maxlength="5" placeholder="الكود" autocomplete="off" autocapitalize="characters"><button class="btn ghost" id="join">دخول</button></div>
   <div class="err" id="err"></div>
-</section>
-
-<section id="wait" class="screen">
-  <p>أعط هذا الكود لصاحبك</p>
-  <div class="code" id="code">…</div>
-  <button class="btn ghost" id="copy">نسخ رابط الدعوة</button>
-  <p id="waitMsg">بانتظار اللاعب الثاني…</p>
 </section>
 
 <section id="game" class="screen">
   <video id="cam" playsinline muted autoplay></video>
-  <div id="flash"></div><div id="shot"></div>
-  <div class="hud"><div class="lbl"><span>الخصم</span><span id="eHpT">100</span></div><div class="bar" id="eBar"><i id="eHp"></i></div></div>
+  <div id="scope"></div>
+  <div id="flash"></div><div id="shotfx"></div>
+  <div id="top">
+    <div id="roomBox"><div class="r1"><span id="roomTxt">…</span><button id="copy">نسخ الرابط</button></div><div id="roomSub">بانتظار اللاعب الثاني</div></div>
+    <div id="vs"><div class="lbl"><span>الخصم</span><span id="score">0 : 0</span><span id="eHpT">100</span></div><div class="bar" id="eBar"><i id="eHp"></i></div></div>
+  </div>
   <div id="hint"></div>
+  <div id="tools"><button class="mini" id="flip">قلب</button><button class="mini" id="mute">صوت</button></div>
   <div id="cross"></div>
-  <div id="mark">إصابة</div>
-  <div id="me"><div class="lbl"><span>أنت</span><span id="hpT">100</span></div><div class="bar" id="mBar"><i id="hp"></i></div></div>
+  <div id="mark"></div>
+  <div id="weps"></div>
+  <div id="me"><div class="lbl"><span>أنت</span><span id="hpT">100</span></div><div class="bar" id="mBar"><i id="hp"></i></div><div id="ammo"></div></div>
+  <button id="reload">تعبئة</button>
   <button id="fire">إطلاق</button>
   <div id="count"></div>
 </section>
 
 <section id="end" class="screen">
   <h1 id="endT"></h1>
-  <p id="endS"></p>
+  <div class="score" id="endS"></div>
   <button class="btn" id="again">جولة جديدة</button>
   <button class="btn ghost" id="leave">خروج</button>
 </section>
@@ -99,171 +112,299 @@ input:focus{outline:none;border-color:var(--bone)}
 <script>
 const $ = id => document.getElementById(id);
 const PREFIX = 'maydan-war-';
-const DAMAGE = 10, COOLDOWN = 350;
-let peer, conn, stream, model = null, playing = false, over = false;
-let hp = 100, eHp = 100, lockedAt = 0, lastShot = 0, code = '', audio;
+
+// ---------- الأسلحة ----------
+// snd: hp/ck = فرقعة الطلقة، lp/bd = جسم الصوت، f0/f1/td/tg = الدوي الثقيل، rev = صدى
+const W = {
+  pistol:  { n:'مسدس',  dmg:18, cd:280,  mag:12, rl:1300, auto:false, spread:.05,
+             snd:{hp:1800, ck:.07, lp:1600, bd:.16, f0:170, f1:45, td:.14, tg:.9,  rev:.25} },
+  smg:     { n:'رشاش',  dmg:8,  cd:100,  mag:30, rl:1900, auto:true,  spread:.08,
+             snd:{hp:2600, ck:.04, lp:2300, bd:.08, f0:200, f1:60, td:.08, tg:.7,  rev:.15} },
+  shotgun: { n:'شوتقن', dmg:45, cd:850,  mag:6,  rl:2300, auto:false, spread:.3,
+             snd:{hp:1200, ck:.09, lp:900,  bd:.35, f0:120, f1:30, td:.3,  tg:1.2, rev:.4} },
+  sniper:  { n:'قناص',  dmg:70, cd:1500, mag:5,  rl:2600, auto:false, spread:-.1,
+             snd:{hp:1500, ck:.1,  lp:700,  bd:.5,  f0:100, f1:25, td:.4,  tg:1.3, rev:.8} }
+};
+const KEYS = Object.keys(W);
+
+let peer, conn, stream, model = null, isHost = false, facing = 'environment';
+let mode = 'home';            // home | wait | count | play | end
+let detecting = false, lastBoxes = [], lastAt = 0;
+let hp = 100, eHp = 100, myScore = 0, enScore = 0, code = '';
+let cur = 'pistol', ammo = {}, reloading = false, reloadTimer = null, lastShot = 0, lastClick = 0;
+let holding = false, holdTimer = null, wakeLock = null;
 
 function show(id){ document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === id)); }
-function setErr(t){ $('err').textContent = t || ''; }
+const setErr = t => $('err').textContent = t || '';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-// تحميل موديل الكشف من أول ما تفتح الصفحة
-(async () => {
-  try { model = await cocoSsd.load({ base: 'lite_mobilenet_v2' }); }
-  catch (e) { console.error(e); }
-})();
+(async () => { try { model = await cocoSsd.load({ base: 'lite_mobilenet_v2' }); } catch(e){ console.error(e); } })();
 
+// ---------- الصوت (مولّد بالكود، بدون ملفات) ----------
+let audio, master, verb, noiseB, muted = false;
+function initAudio(){
+  if (audio){ if (audio.state === 'suspended') audio.resume(); return; }
+  audio = new (window.AudioContext || window.webkitAudioContext)();
+  const comp = audio.createDynamicsCompressor();
+  master = audio.createGain(); master.gain.value = muted ? 0 : 1;
+  master.connect(comp); comp.connect(audio.destination);
+  noiseB = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
+  const d = noiseB.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  const len = Math.floor(audio.sampleRate * 1.6), imp = audio.createBuffer(2, len, audio.sampleRate);
+  for (let c = 0; c < 2; c++){ const ch = imp.getChannelData(c); for (let i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3); }
+  verb = audio.createConvolver(); verb.buffer = imp; verb.connect(master);
+}
+function burst(type, f, dur, gain, dest, t){
+  const s = audio.createBufferSource(); s.buffer = noiseB;
+  const fl = audio.createBiquadFilter(); fl.type = type; fl.frequency.value = f;
+  const g = audio.createGain(); g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(.001, t + dur);
+  s.connect(fl); fl.connect(g); g.connect(dest); s.start(t, Math.random() * .4); s.stop(t + dur + .02);
+}
+function thump(f0, f1, dur, gain, dest, t){
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.type = 'sine'; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(.001, t + dur);
+  o.connect(g); g.connect(dest); o.start(t); o.stop(t + dur + .02);
+}
+function out(vol, wet){
+  const o = audio.createGain(); o.gain.value = vol; o.connect(master);
+  if (wet){ const s = audio.createGain(); s.gain.value = wet; o.connect(s); s.connect(verb); }
+  return o;
+}
+function gunshot(key, vol = 1){
+  if (!audio) return; const s = W[key].snd, t = audio.currentTime, o = out(vol, s.rev);
+  burst('highpass', s.hp, s.ck, 1, o, t);
+  burst('lowpass', s.lp, s.bd, .9, o, t);
+  thump(s.f0, s.f1, s.td, s.tg, o, t);
+}
+function reloadSnd(key){
+  if (!audio) return; const t = audio.currentTime, rl = W[key].rl / 1000, o = out(.7, .1);
+  burst('bandpass', 3200, .03, .8, o, t + .15);
+  thump(300, 150, .05, .4, o, t + .15);
+  burst('bandpass', 1700, .05, .9, o, t + rl * .55);
+  burst('bandpass', 2600, .04, 1, o, t + rl - .12);
+  thump(220, 110, .06, .5, o, t + rl - .12);
+}
+function clickSnd(){ if (!audio) return; const t = audio.currentTime; burst('bandpass', 4000, .02, .6, out(.6), t); }
+function hitSnd(head){ if (!audio) return; const t = audio.currentTime, o = out(.5), f = head ? 1700 : 1100;
+  const x = audio.createOscillator(), g = audio.createGain(); x.type = 'square'; x.frequency.value = f;
+  g.gain.setValueAtTime(.25, t); g.gain.exponentialRampToValueAtTime(.001, t + .07); x.connect(g); g.connect(o); x.start(t); x.stop(t + .08); }
+function hurtSnd(){ if (!audio) return; const t = audio.currentTime, o = out(1, .2); burst('lowpass', 500, .25, 1, o, t); thump(120, 40, .3, 1, o, t); }
+function tone(f, d){ if (!audio) return; const t = audio.currentTime, o = out(.5), x = audio.createOscillator(), g = audio.createGain();
+  x.frequency.value = f; g.gain.setValueAtTime(.3, t); g.gain.exponentialRampToValueAtTime(.001, t + d); x.connect(g); g.connect(o); x.start(t); x.stop(t + d + .02); }
+
+// ---------- الكاميرا ----------
 async function startCamera(){
-  if (stream) return;
+  if (stream) stream.getTracks().forEach(t => t.stop());
   stream = await navigator.mediaDevices.getUserMedia({
-    video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false
+    video: { facingMode: { ideal: facing }, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false
   });
   $('cam').srcObject = stream;
-  await $('cam').play().catch(()=>{});
+  await $('cam').play().catch(() => {});
 }
-
-function genCode(){
-  const c = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  return Array.from({length:5}, () => c[Math.floor(Math.random()*c.length)]).join('');
-}
-
 async function prepare(){
-  setErr('');
-  audio = audio || new (window.AudioContext || window.webkitAudioContext)();
-  try { await startCamera(); }
-  catch(e){ setErr('لازم تسمح للكاميرا عشان تلعب.'); return false; }
+  setErr(''); initAudio();
+  try { await startCamera(); } catch(e){ setErr('لازم تسمح للكاميرا عشان تلعب.'); return false; }
+  try { wakeLock = await navigator.wakeLock.request('screen'); } catch(e){}
   return true;
 }
+$('flip').onclick = async () => { facing = facing === 'environment' ? 'user' : 'environment'; try { await startCamera(); } catch(e){} };
+$('mute').onclick = () => { muted = !muted; if (master) master.gain.value = muted ? 0 : 1; $('mute').style.opacity = muted ? .45 : 1; };
 
 // ---------- الغرف ----------
+const genCode = () => { const c = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; return Array.from({length:5}, () => c[Math.floor(Math.random() * c.length)]).join(''); };
+
+function enterGame(){
+  show('game'); detecting = true; detect(); renderWeps(); renderHp(); renderAmmo(); applyWeapon();
+}
+function waitingUI(text, withCode){
+  mode = 'wait';
+  $('roomBox').style.display = 'block'; $('vs').style.display = 'none';
+  $('roomTxt').textContent = withCode ? code : '…'; $('copy').style.display = withCode ? '' : 'none';
+  $('roomSub').textContent = text;
+}
+
 $('create').onclick = async () => {
   if (!(await prepare())) return;
+  isHost = true; resetState(); enterGame(); waitingUI('جاري إنشاء الغرفة…', false);
   createRoom();
 };
 function createRoom(){
   code = genCode();
   peer = new Peer(PREFIX + code);
-  peer.on('open', () => { $('code').textContent = code; show('wait'); });
+  peer.on('open', () => waitingUI('بانتظار اللاعب الثاني', true));
   peer.on('error', e => {
-    if (e.type === 'unavailable-id') { peer.destroy(); createRoom(); }
-    else { show('home'); setErr('تعذر إنشاء الغرفة. جرب مرة ثانية.'); }
+    if (e.type === 'unavailable-id'){ peer.destroy(); createRoom(); }
+    else backHome('تعذر إنشاء الغرفة. جرب مرة ثانية.');
   });
-  peer.on('connection', c => {
-    if (conn) { c.close(); return; }
-    conn = c; wire(c);
-  });
+  peer.on('connection', c => { if (conn){ c.close(); return; } conn = c; wire(c); });
 }
 
 $('join').onclick = async () => {
   const v = $('codeIn').value.trim().toUpperCase();
-  if (v.length !== 5) { setErr('اكتب الكود كامل (5 خانات).'); return; }
+  if (v.length !== 5){ setErr('اكتب الكود كامل (5 خانات).'); return; }
   if (!(await prepare())) return;
-  code = v;
+  isHost = false; code = v; resetState(); enterGame(); waitingUI('جاري الاتصال…', false);
   peer = new Peer();
   peer.on('open', () => { conn = peer.connect(PREFIX + code, { reliable: true }); wire(conn); });
-  peer.on('error', e => {
-    show('home');
-    setErr(e.type === 'peer-unavailable' ? 'ما لقينا غرفة بهذا الكود.' : 'تعذر الاتصال. جرب مرة ثانية.');
-  });
+  peer.on('error', e => backHome(e.type === 'peer-unavailable' ? 'ما لقينا غرفة بهذا الكود.' : 'تعذر الاتصال. جرب مرة ثانية.'));
 };
+function backHome(msg){
+  detecting = false; mode = 'home'; stopHold();
+  if (stream) stream.getTracks().forEach(t => t.stop()); stream = null;
+  if (peer) peer.destroy(); peer = conn = null;
+  show('home'); setErr(msg);
+}
 
 $('copy').onclick = async () => {
   const link = location.origin + location.pathname + '?r=' + code;
+  try { if (navigator.share){ await navigator.share({ url: link, title: 'ميدان' }); return; } } catch(e){ return; }
   try { await navigator.clipboard.writeText(link); $('copy').textContent = 'تم النسخ'; }
   catch(e){ prompt('انسخ الرابط', link); }
 };
-
 const q = new URLSearchParams(location.search).get('r');
-if (q) $('codeIn').value = q.toUpperCase().slice(0,5);
+if (q) $('codeIn').value = q.toUpperCase().slice(0, 5);
 
 function wire(c){
   c.on('open', startRound);
   c.on('data', onData);
-  c.on('close', () => { if (!over) finish('انقطع الاتصال', 'اللاعب الثاني طلع من الغرفة.'); });
+  c.on('close', () => {
+    conn = null;
+    if (isHost){ resetState(); waitingUI('الخصم طلع. بانتظار لاعب ثاني', true); show('game'); }
+    else if (mode !== 'end') finish('انقطع الاتصال');
+  });
 }
 const send = m => { if (conn && conn.open) conn.send(m); };
 
 // ---------- الجولة ----------
 function resetState(){
-  hp = 100; eHp = 100; over = false; lockedAt = 0;
-  renderHp();
+  hp = 100; eHp = 100; reloading = false; clearTimeout(reloadTimer);
+  KEYS.forEach(k => ammo[k] = W[k].mag);
+  renderHp(); renderAmmo();
 }
 function renderHp(){
   $('hp').style.width = hp + '%'; $('hpT').textContent = hp; $('mBar').classList.toggle('low', hp <= 30);
   $('eHp').style.width = eHp + '%'; $('eHpT').textContent = eHp; $('eBar').classList.toggle('low', eHp <= 30);
 }
+function renderScore(){ $('score').textContent = myScore + ' : ' + enScore; }
+function renderAmmo(){
+  $('ammo').innerHTML = reloading ? 'تعبئة…' : ammo[cur] + ' <small>/ ' + W[cur].mag + '</small>';
+}
 async function startRound(){
-  resetState(); show('game'); playing = false;
+  resetState(); renderScore(); show('game');
+  $('roomBox').style.display = 'none'; $('vs').style.display = 'block';
+  mode = 'count'; detecting = true; detect();
   const c = $('count'); c.style.display = 'flex';
-  for (const n of ['3','2','1']){ c.textContent = n; beep(500,.08); await sleep(800); }
-  c.style.display = 'none'; playing = true; detect();
-}
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-
-// ---------- الكشف ----------
-async function detect(){
-  if (!playing) return;
-  const v = $('cam');
-  if (!model) { $('hint').textContent = 'جاري تجهيز الكشف…'; }
-  else if (v.readyState >= 2 && v.videoWidth){
-    $('hint').textContent = '';
-    try {
-      const res = await model.detect(v, 6);
-      const cx = v.videoWidth / 2, cy = v.videoHeight / 2;
-      const on = res.some(r => r.class === 'person' && r.score > 0.5 &&
-        cx >= r.bbox[0] && cx <= r.bbox[0] + r.bbox[2] && cy >= r.bbox[1] && cy <= r.bbox[1] + r.bbox[3]);
-      if (on) lockedAt = performance.now();
-      $('cross').classList.toggle('lock', performance.now() - lockedAt < 350);
-    } catch(e){}
-  }
-  setTimeout(detect, 90);
+  for (const n of ['3', '2', '1']){ if (mode !== 'count') return; c.textContent = n; tone(520, .1); await sleep(800); }
+  c.style.display = 'none';
+  if (mode === 'count'){ mode = 'play'; tone(900, .25); }
 }
 
-// ---------- الإطلاق ----------
-function fire(){
-  if (!playing) return;
-  const now = performance.now();
-  if (now - lastShot < COOLDOWN) return;
-  lastShot = now;
-  beep(180, .12, 'square'); pulse($('shot'));
-  if (model && now - lockedAt < 350){
-    send({ t: 'hit' });
-    const m = $('mark'); m.classList.add('on'); setTimeout(() => m.classList.remove('on'), 120);
-    if (navigator.vibrate) navigator.vibrate(30);
-  }
-}
-$('fire').addEventListener('pointerdown', e => { e.preventDefault(); fire(); });
-
-function onData(m){
-  if (m.t === 'hit' && playing){
-    hp = Math.max(0, hp - DAMAGE); renderHp();
-    pulse($('flash')); beep(90, .25, 'sawtooth');
-    if (navigator.vibrate) navigator.vibrate(200);
-    send({ t: 'hp', v: hp });
-    if (hp === 0){ send({ t: 'dead' }); finish('خسرت', 'انصبت للآخر.'); }
-  }
-  else if (m.t === 'hp'){ eHp = m.v; renderHp(); }
-  else if (m.t === 'dead'){ eHp = 0; renderHp(); finish('فزت', 'طيحت الخصم.'); }
-  else if (m.t === 'again'){ startRound(); }
-}
-
-function finish(title, sub){
-  playing = false; over = true;
-  $('endT').textContent = title; $('endS').textContent = sub;
+function finish(title){
+  mode = 'end'; detecting = false; stopHold(); $('count').style.display = 'none';
+  $('endT').textContent = title;
+  $('endS').textContent = (conn && conn.open) ? myScore + ' : ' + enScore : '';
   $('again').style.display = (conn && conn.open) ? '' : 'none';
   show('end');
 }
 $('again').onclick = () => { send({ t: 'again' }); startRound(); };
 $('leave').onclick = () => location.href = location.pathname;
 
-// ---------- أصوات وتأثيرات ----------
+// ---------- الكشف والتصويب ----------
+async function detect(){
+  if (!detecting) return;
+  const v = $('cam');
+  if (!model) $('hint').textContent = 'جاري تجهيز الكشف…';
+  else {
+    $('hint').textContent = '';
+    if (v.readyState >= 2 && v.videoWidth){
+      try {
+        const res = await model.detect(v, 6);
+        lastBoxes = res.filter(r => r.class === 'person' && r.score > .5); lastAt = performance.now();
+      } catch(e){}
+    }
+  }
+  $('cross').classList.toggle('lock', !!aim());
+  setTimeout(detect, 80);
+}
+function aim(){
+  if (!model || performance.now() - lastAt > 450) return null;
+  const v = $('cam'), cx = v.videoWidth / 2, cy = v.videoHeight / 2, e = W[cur].spread;
+  for (const r of lastBoxes){
+    const [x, y, w, h] = r.bbox;
+    if (cx >= x - w * e && cx <= x + w + w * e && cy >= y - h * e && cy <= y + h + h * e)
+      return { head: cy >= y && cy <= y + h * .22 && cx >= x && cx <= x + w };
+  }
+  return null;
+}
+
+// ---------- الأسلحة والإطلاق ----------
+function renderWeps(){
+  const box = $('weps'); box.innerHTML = '';
+  KEYS.forEach(k => {
+    const b = document.createElement('button'); b.className = 'chip' + (k === cur ? ' on' : ''); b.textContent = W[k].n;
+    b.addEventListener('pointerdown', e => { e.preventDefault(); pick(k); });
+    box.appendChild(b);
+  });
+}
+function pick(k){
+  if (k === cur) return;
+  cur = k; reloading = false; clearTimeout(reloadTimer);
+  renderWeps(); renderAmmo(); applyWeapon(); clickSnd();
+  $('cross').classList.toggle('lock', !!aim());
+}
+function applyWeapon(){ const s = cur === 'sniper'; $('cam').classList.toggle('zoom', s); $('scope').classList.toggle('on', s); }
+
+function reload(){
+  const w = W[cur];
+  if (reloading || ammo[cur] >= w.mag || (mode !== 'play' && mode !== 'wait')) return;
+  reloading = true; renderAmmo(); reloadSnd(cur);
+  const k = cur;
+  reloadTimer = setTimeout(() => { ammo[k] = W[k].mag; reloading = false; renderAmmo(); }, w.rl);
+}
+$('reload').addEventListener('pointerdown', e => { e.preventDefault(); reload(); });
+
+function tryFire(){
+  if (mode !== 'play' && mode !== 'wait') return;
+  const w = W[cur], now = performance.now();
+  if (reloading || now - lastShot < w.cd) return;
+  if (ammo[cur] <= 0){ if (now - lastClick > 400){ clickSnd(); lastClick = now; } reload(); return; }
+  lastShot = now; ammo[cur]--; renderAmmo();
+  gunshot(cur); pulse($('shotfx')); if (navigator.vibrate) navigator.vibrate(w.auto ? 12 : 30);
+  if (mode === 'play'){
+    send({ t: 'shot', w: cur });
+    const a = aim();
+    if (a){
+      const d = Math.min(w.dmg * (a.head ? 2 : 1), 100);
+      send({ t: 'hit', d, h: a.head });
+      hitSnd(a.head); marker(a.head ? 'رأس!' : 'إصابة');
+    }
+  }
+  if (ammo[cur] === 0) setTimeout(reload, 300);
+}
+function stopHold(){ holding = false; clearInterval(holdTimer); }
+$('fire').addEventListener('pointerdown', e => {
+  e.preventDefault(); $('fire').setPointerCapture(e.pointerId);
+  holding = true; tryFire(); clearInterval(holdTimer);
+  holdTimer = setInterval(() => { if (holding && W[cur].auto) tryFire(); }, 30);
+});
+['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => $('fire').addEventListener(ev, stopHold));
+
+function marker(t){ const m = $('mark'); m.textContent = t; m.classList.add('on'); clearTimeout(m._t); m._t = setTimeout(() => m.classList.remove('on'), 140); }
 function pulse(el){ el.classList.add('on'); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove('on'))); }
-function beep(freq, dur, type = 'sine'){
-  if (!audio) return;
-  const o = audio.createOscillator(), g = audio.createGain();
-  o.type = type; o.frequency.value = freq; g.gain.value = .15;
-  o.connect(g); g.connect(audio.destination);
-  g.gain.exponentialRampToValueAtTime(.001, audio.currentTime + dur);
-  o.start(); o.stop(audio.currentTime + dur);
+
+// ---------- الرسائل ----------
+function onData(m){
+  if (m.t === 'shot'){ if (W[m.w]) gunshot(m.w, .35); }
+  else if (m.t === 'hit' && mode === 'play'){
+    hp = Math.max(0, hp - Math.min(+m.d || 0, 100)); renderHp();
+    pulse($('flash')); hurtSnd(); if (navigator.vibrate) navigator.vibrate(180);
+    send({ t: 'hp', v: hp });
+    if (hp === 0){ enScore++; send({ t: 'dead' }); finish('خسرت'); }
+  }
+  else if (m.t === 'hp'){ eHp = m.v; renderHp(); }
+  else if (m.t === 'dead' && mode === 'play'){ eHp = 0; renderHp(); myScore++; finish('فزت'); }
+  else if (m.t === 'again'){ startRound(); }
 }
 </script>
 </body>
